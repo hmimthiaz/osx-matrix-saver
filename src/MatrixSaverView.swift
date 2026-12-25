@@ -66,12 +66,14 @@ static float hash01(uint a, uint b, uint c) {
     return float(hashInt(a, b, c) >> 8) / 16777216.0;
 }
 
-// The share of columns present at a place along the flight, from 0.2 to 1. It depends on the
+// The share of columns present at a place along the flight, from 0.3 to 1. It depends on the
 // place and not the time, so a column never appears or vanishes in view.
+// Squaring the wave keeps the rain light most of the way and makes downpours rare.
 static float rainDensity(float place, uint seed) {
-    float broad = sin(6.2832 * (place / 2.3 + hash01(seed, 4u, 0u)));
+    float broad = sin(6.2832 * (place / 3.7 + hash01(seed, 4u, 0u)));
     float narrow = sin(6.2832 * (place / 0.9 + hash01(seed, 5u, 0u)));
-    return 0.6 + 0.25 * broad + 0.15 * narrow;
+    float wave = 0.5 + 0.31 * broad + 0.19 * narrow;
+    return 0.3 + 0.7 * wave * wave;
 }
 
 // Each instance is one column. Once the camera passes it, it returns in the distance
