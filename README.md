@@ -27,7 +27,8 @@ If you would rather not bypass that check, build it from source instead.
 
 ## Build from source
 
-1. Install the Command Line Tools, if you don't have them:
+1. Install the Command Line Tools, if you don't have them. You need version 15 or later, which
+   includes the macOS 14 SDK:
 
    ```
    xcode-select --install
@@ -69,6 +70,7 @@ shows each change, and nothing needs compiling again.
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 | Surprises | How often the extras appear: explosions, typed messages and the time. **Off**, **Sometimes** or **Often** |
+| Greet me by name | Lets some typed messages use your first name, even while the screen is locked. Off by default |
 
 ## Uninstall
 
@@ -101,8 +103,8 @@ shows each change, and nothing needs compiling again.
   golden ball for Agent Smith, or sometimes both at once.
 - When Smith explodes, the columns around him turn gold for a few seconds.
 - Some explosions trigger bullet time: everything almost stops while the camera swings around it.
-- Once in a while the rain cuts out and a line from the film types itself, sometimes using your
-  first name.
+- Once in a while the rain cuts out and a line from the film types itself. It only uses your first
+  name if you turn on **Greet me by name**.
 - Once in a while characters fall into place to show the time, then crumble away.
 - The camera speeds up, slows down and leans into gentle turns along a winding path that is
   different on every run. Characters are flat, so every column turns to face it.

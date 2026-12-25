@@ -35,6 +35,7 @@ struct Settings: Equatable {
     var hue = 0.38
     var saturation = 0.9
     var surprises = Surprises.sometimes
+    var greetsByName = false   // the message can appear on a locked screen, so people opt in
 
     var trail: SIMD3<Float> {
         let colour = NSColor(deviceHue: hue, saturation: saturation, brightness: 1, alpha: 1)
@@ -58,7 +59,8 @@ struct Settings: Equatable {
             rainSpeed: value("rainSpeed", rainSpeedRange, standard.rainSpeed),
             hue: value("hue", unitRange, standard.hue),
             saturation: value("saturation", unitRange, standard.saturation),
-            surprises: store?.string(forKey: "surprises").flatMap(Surprises.init) ?? standard.surprises)
+            surprises: store?.string(forKey: "surprises").flatMap(Surprises.init) ?? standard.surprises,
+            greetsByName: store?.object(forKey: "greetsByName") as? Bool ?? standard.greetsByName)
     }
 
     func save(to store: UserDefaults?) {
@@ -68,6 +70,7 @@ struct Settings: Equatable {
         store?.set(hue, forKey: "hue")
         store?.set(saturation, forKey: "saturation")
         store?.set(surprises.rawValue, forKey: "surprises")
+        store?.set(greetsByName, forKey: "greetsByName")
         store?.synchronize()
     }
 }

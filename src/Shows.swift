@@ -50,9 +50,9 @@ struct Message: Show {
     private let lines: [Line]
     let length: Double
 
-    static func random() -> Message {
+    static func random(greetsByName: Bool) -> Message {
         if Int.random(in: 0..<5) == 0 { return Message(opening) }
-        return Message([(quotes + personal).randomElement()!])
+        return Message([(greetsByName ? quotes + personal : quotes).randomElement()!])
     }
 
     // Greets the person using this Mac, if their name can be typed.

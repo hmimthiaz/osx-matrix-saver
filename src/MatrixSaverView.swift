@@ -926,7 +926,7 @@ final class MatrixSaverView: ScreenSaverView {
     private func updateShow(now: Double) {
         if let current = show, now - current.begun > current.act.length { show = nil }
         guard let wait = settings.surprises.showWait, now >= nextShow, show == nil, bulletTime == nil else { return }
-        let act: Show = Bool.random() ? Message.random() : ClockFace()
+        let act: Show = Bool.random() ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
         show = (now, act)
         nextShow = now + act.length + Double.random(in: wait)
     }

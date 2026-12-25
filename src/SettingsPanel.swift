@@ -50,6 +50,12 @@ struct SettingsPanel: View {
                 .labelsHidden()
                 .help("Exploding boxes and golden balls, typed messages and the time")
             }
+            HStack(spacing: 10) {
+                label("")
+                Toggle("Greet me by name", isOn: $settings.greetsByName)
+                    .disabled(settings.surprises == .off)
+                    .help("Some typed messages use your first name, even while the screen is locked")
+            }
 
             HStack {
                 Button("Restore Defaults") { settings = Settings() }
