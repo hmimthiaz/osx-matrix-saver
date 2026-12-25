@@ -13,8 +13,9 @@ build() {
     exit 1
   fi
   rm -rf "$BUNDLE"
-  mkdir -p "$BUNDLE/Contents/MacOS"
+  mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
   cp src/Info.plist "$BUNDLE/Contents/Info.plist"
+  cp src/thumbnail*.png "$BUNDLE/Contents/Resources/"
   local arch slices=()
   for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -wmo -module-name MatrixSaver \

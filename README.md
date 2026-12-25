@@ -68,6 +68,7 @@ shows each change, and nothing needs compiling again.
 | Camera speed | Average speed of the flight. **Still** stops the forward movement |
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
+| Surprises | How often exploding boxes and golden balls appear, with bullet time and Smith's takeover: **Off**, **Sometimes** or **Often** |
 
 ## Uninstall
 
@@ -85,6 +86,7 @@ shows each change, and nothing needs compiling again.
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
+| `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
 
 ## How it works
 
@@ -93,9 +95,17 @@ shows each change, and nothing needs compiling again.
   a column, the column returns in the distance with new characters.
 - The rain is thicker in some places than others, so the camera passes through downpours and
   clearings.
-- The camera speeds up, slows down and sways along a path that is different on every run.
+- About one column in 30 is an agent, which is always gold.
+- Now and then a surprise appears ahead, turns and explodes: a box in the rain colour for Neo, a
+  golden ball for Agent Smith, or sometimes both at once.
+- When Smith explodes, the columns around him turn gold for a few seconds.
+- Some explosions trigger bullet time: everything almost stops while the camera swings around it.
+- The camera speeds up, slows down and leans into gentle turns along a winding path that is
+  different on every run. Characters are flat, so every column turns to face it.
 - The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel
   from the time and a random seed. Each column has two drops with their own speed and trail length.
+- On macOS 14 and later, frames are drawn in step with the display, up to 60 a second. Older
+  versions use a 30 frames a second timer.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.
 - On macOS 14 and later, the host process can keep running after unlock. The view quits it
   when macOS announces that the screensaver is stopping.

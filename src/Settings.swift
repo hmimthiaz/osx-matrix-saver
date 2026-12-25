@@ -2,6 +2,19 @@ import AppKit
 import ScreenSaver
 
 struct Settings: Equatable {
+    enum Surprises: String, CaseIterable {
+        case off, sometimes, often
+
+        // Seconds between one surprise and the next.
+        var wait: ClosedRange<Double>? {
+            switch self {
+            case .off: return nil
+            case .sometimes: return 25...90
+            case .often: return 6...20
+            }
+        }
+    }
+
     static let cellWidthRange = 8.0...32.0
     static let flySpeedRange = 0.0...3.0
     static let rainSpeedRange = 0.25...3.0
@@ -12,6 +25,7 @@ struct Settings: Equatable {
     var rainSpeed = 1.0
     var hue = 0.38
     var saturation = 0.9
+    var surprises = Surprises.sometimes
 
     var trail: SIMD3<Float> {
         let colour = NSColor(deviceHue: hue, saturation: saturation, brightness: 1, alpha: 1)
@@ -34,7 +48,8 @@ struct Settings: Equatable {
             flySpeed: value("flySpeed", flySpeedRange, standard.flySpeed),
             rainSpeed: value("rainSpeed", rainSpeedRange, standard.rainSpeed),
             hue: value("hue", unitRange, standard.hue),
-            saturation: value("saturation", unitRange, standard.saturation))
+            saturation: value("saturation", unitRange, standard.saturation),
+            surprises: store?.string(forKey: "surprises").flatMap(Surprises.init) ?? standard.surprises)
     }
 
     func save(to store: UserDefaults?) {
@@ -43,6 +58,7 @@ struct Settings: Equatable {
         store?.set(rainSpeed, forKey: "rainSpeed")
         store?.set(hue, forKey: "hue")
         store?.set(saturation, forKey: "saturation")
+        store?.set(surprises.rawValue, forKey: "surprises")
         store?.synchronize()
     }
 }

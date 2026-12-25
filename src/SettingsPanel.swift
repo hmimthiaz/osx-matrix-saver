@@ -39,6 +39,18 @@ struct SettingsPanel: View {
             slider("Hue", $settings.hue, Settings.unitRange, "", "")
             slider("Colour strength", $settings.saturation, Settings.unitRange, "White", "Full")
 
+            HStack(spacing: 10) {
+                label("Surprises")
+                Picker("Surprises", selection: $settings.surprises) {
+                    ForEach(Settings.Surprises.allCases, id: \.self) { choice in
+                        Text(choice.rawValue.capitalized).tag(choice)
+                    }
+                }
+                .pickerStyle(SegmentedPickerStyle())
+                .labelsHidden()
+                .help("Exploding boxes and golden balls")
+            }
+
             HStack {
                 Button("Restore Defaults") { settings = Settings() }
                 Spacer()
