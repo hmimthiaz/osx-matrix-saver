@@ -48,7 +48,7 @@ struct SettingsPanel: View {
                 }
                 .pickerStyle(SegmentedPickerStyle())
                 .labelsHidden()
-                .help("Exploding boxes and golden balls")
+                .help("Exploding boxes and golden balls, typed messages and the time")
             }
 
             HStack {

@@ -111,8 +111,8 @@ shows each change, and nothing needs compiling again.
 - On macOS 14 and later, frames are drawn in step with the display, up to 60 a second. Older
   versions use a 30 frames a second timer.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.
-- On macOS 14 and later, the host process can keep running after unlock. The view quits it
-  when macOS announces that the screensaver is stopping.
+- On macOS 14 and later, the host process can keep running after unlock. The full-screen view
+  quits it when macOS announces that the screensaver is stopping.
 
 ## Troubleshooting
 

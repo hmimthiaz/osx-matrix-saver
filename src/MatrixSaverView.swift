@@ -156,7 +156,7 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
 
     // Columns within Smith's reach turn gold, each at a slightly different moment.
     float away = distance(world.xz, u.takeover.xy) * (0.75 + 0.5 * hash01(id, u.seed, 9u));
-    float taken = smoothstep(1.0, 0.8, away / max(u.takeover.z, 0.001));
+    float taken = 1.0 - smoothstep(0.8, 1.0, away / max(u.takeover.z, 0.001));
     out.colour = mix(out.colour, kAgentColour, taken * u.takeover.w);
     out.light = min((agent ? 2.2 : 1.5) * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
     out.id = id;
@@ -549,6 +549,12 @@ final class MatrixSaverView: ScreenSaverView {
                 nextSurprise = lastTime + 1
                 nextShow = lastRealTime + 10
             }
+            if settings.surprises == .off {
+                surprises = []
+                show = nil
+                bulletTime = nil
+                takeover = nil
+            }
         }
     }
     private var lastTime = 0.0   // on the screensaver's own clock, which bullet time slows
@@ -562,7 +568,7 @@ final class MatrixSaverView: ScreenSaverView {
     private var settingsWindow: NSWindow?
     private static let settingsChanged = Notification.Name("local.matrixsaver.saver.settingsChanged")
 
-    private let device = MTLCreateSystemDefaultDevice()
+    private let device = MatrixSaverView.chooseDevice()
     private let seed = UInt32.random(in: 0..<100_000)
     private let path = CameraPath()
     private var progress = Progress()
@@ -616,9 +622,13 @@ final class MatrixSaverView: ScreenSaverView {
         settings = .load(from: Settings.store)
     }
 
+    // Previews hear this too, and quitting there would close an open Options panel.
     @objc private func saverWillStop(_ note: Notification) {
-        exit(0)
+        if !isSmall { exit(0) }
     }
+
+    // Told apart by size, as isPreview is not reliable on macOS 14 and later.
+    private var isSmall: Bool { bounds.width < 600 }
 
     override func makeBackingLayer() -> CALayer {
         let layer = CAMetalLayer()
@@ -629,6 +639,14 @@ final class MatrixSaverView: ScreenSaverView {
         layer.backgroundColor = .black
         metalLayer = layer
         return layer
+    }
+
+    private static func chooseDevice() -> MTLDevice? {
+        #if arch(x86_64)
+        // On Intel laptops with two graphics chips, the default is the one that uses more power.
+        if let device = MTLCopyAllDevices().first(where: { $0.isLowPower && !$0.isHeadless }) { return device }
+        #endif
+        return MTLCreateSystemDefaultDevice()
     }
 
     private func setUpMetal() {
@@ -776,22 +794,24 @@ final class MatrixSaverView: ScreenSaverView {
 
         guard let buffer = queue.makeCommandBuffer(),
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-        encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(atlas, index: 0)
-        encoder.drawPrimitives(
-            type: .triangleStrip, vertexStart: 0, vertexCount: 4,
-            instanceCount: Int(uniforms.columns))
-
-        encoder.setRenderPipelineState(surprisePipeline)
-        for it in surprises {
-            guard let camera = camera else { break }
-            var surpriseUniforms = makeSurpriseUniforms(it, camera: camera, depth: uniforms.depth)
-            encoder.setVertexBytes(&surpriseUniforms, length: MemoryLayout<SurpriseUniforms>.stride, index: 1)
+        if uniforms.fade > 0 {   // nothing in the rain can be seen behind a typed message
+            encoder.setRenderPipelineState(pipeline)
             encoder.drawPrimitives(
                 type: .triangleStrip, vertexStart: 0, vertexCount: 4,
-                instanceCount: it.count)
+                instanceCount: Int(uniforms.columns))
+
+            encoder.setRenderPipelineState(surprisePipeline)
+            for it in surprises {
+                guard let camera = camera else { break }
+                var surpriseUniforms = makeSurpriseUniforms(it, camera: camera, depth: uniforms.depth)
+                encoder.setVertexBytes(&surpriseUniforms, length: MemoryLayout<SurpriseUniforms>.stride, index: 1)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                    instanceCount: it.count)
+            }
         }
 
         if let show = show, let screenPipeline = screenPipeline, let device = device {
@@ -813,7 +833,7 @@ final class MatrixSaverView: ScreenSaverView {
         let width = Float(size.width), height = Float(size.height)
 
         // Smaller characters in the little System Settings preview.
-        let cellWidth = Float(settings.cellWidth * (bounds.width < 600 ? 0.43 : 1) * Double(scale))
+        let cellWidth = Float(settings.cellWidth * (isSmall ? 0.43 : 1) * Double(scale))
         let viewSlope: Float = 0.577   // half the screen height per unit of distance: 60 degrees
         let focal = height / 2 / viewSlope
         let normalDistance = focal / cellWidth   // where characters appear at their set size
