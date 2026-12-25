@@ -13,7 +13,7 @@ private struct Uniforms {
 }
 
 private let glyphWidth = 64
-private let glyphHeight = 96
+private let glyphHeight = 80
 
 private let shaderSettings = """
 #define RAIN_SPEED float(\(Config.speed))
@@ -203,8 +203,9 @@ final class MatrixSaverView: ScreenSaverView {
 
     // Draws every character once into a texture array, one slice each.
     private func buildAtlas(device: MTLDevice, queue: MTLCommandQueue) {
-        let katakana = (0xFF66...0xFF9D).compactMap(UnicodeScalar.init).map { String($0) }
-        let glyphs = katakana + "0123456789:.=*+-<>|".map { String($0) }
+        // Full-width katakana: the half-width forms are drawn narrow and look squashed.
+        let katakana = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
+        let glyphs = (katakana + "0123456789:.=*+-<>|").map { String($0) }
 
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .r8Unorm, width: glyphWidth, height: glyphHeight, mipmapped: true)
@@ -224,8 +225,8 @@ final class MatrixSaverView: ScreenSaverView {
             return
         }
 
-        let font = NSFont(name: "HiraginoSans-W5", size: 70)
-            ?? .monospacedSystemFont(ofSize: 70, weight: .medium)
+        let font = NSFont(name: "HiraginoSans-W5", size: 56)
+            ?? .monospacedSystemFont(ofSize: 56, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
         let cell = CGRect(x: 0, y: 0, width: glyphWidth, height: glyphHeight)
 
@@ -276,7 +277,7 @@ final class MatrixSaverView: ScreenSaverView {
         // Smaller characters in the little System Settings preview.
         let width = bounds.width < 600 ? 6 : Config.cellWidth
         let cellWidth = Float((width * scale).rounded())
-        let cellHeight = Float((width * 1.5 * scale).rounded())
+        let cellHeight = (cellWidth * Float(glyphHeight) / Float(glyphWidth)).rounded()
         let time = Float(CACurrentMediaTime() - start)
         var uniforms = Uniforms(
             cell: SIMD2(cellWidth, cellHeight),
