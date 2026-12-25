@@ -4,6 +4,15 @@ A 3D falling green code screensaver for macOS, written in Swift and Metal.
 
 ![Matrix Saver flying through the rain](preview.gif)
 
+Now and then, something else turns up in the rain:
+
+| | |
+| --- | --- |
+| <img src="screenshots/box.png" width="440" alt="A box made of green characters, turning in the rain"> | <img src="screenshots/ball.png" width="440" alt="A ball made of golden characters, turning in the rain"> |
+| A box, about to explode | A golden ball, about to do the same |
+| <img src="screenshots/clock.png" width="440" alt="The time in large digits made of falling characters"> | <img src="screenshots/message.png" width="440" alt="A line of green text typed on a black screen"> |
+| The time | A typed message |
+
 ## Requirements
 
 - macOS 11 or later (Apple silicon or Intel)
