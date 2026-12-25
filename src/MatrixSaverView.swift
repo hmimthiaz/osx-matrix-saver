@@ -583,6 +583,11 @@ final class MatrixSaverView: ScreenSaverView {
     private var metalLayer: CAMetalLayer?
     private var displayLink: AnyObject?   // a CADisplayLink, which needs macOS 14
     private var lastLinkedFrame = 0.0
+    private var lastDrawn = 0.0
+    private var hasBeenSeen = false
+    private var unseenFrames = 0   // drawn in a row without reaching the screen
+    private var isSettingsPreview = false
+    private static let views = NSHashTable<MatrixSaverView>.weakObjects()
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
@@ -615,6 +620,12 @@ final class MatrixSaverView: ScreenSaverView {
                 selector: #selector(saverWillStop),
                 name: Notification.Name("com.apple.screensaver.willstop"),
                 object: nil)
+            DistributedNotificationCenter.default().addObserver(
+                self,
+                selector: #selector(saverDidStart),
+                name: Notification.Name("com.apple.screensaver.didstart"),
+                object: nil)
+            Self.views.add(self)
         }
     }
 
@@ -622,12 +633,23 @@ final class MatrixSaverView: ScreenSaverView {
         settings = .load(from: Settings.store)
     }
 
-    // Previews hear this too, and quitting there would close an open Options panel.
-    @objc private func saverWillStop(_ note: Notification) {
-        if !isSmall { exit(0) }
+    // A view that was already running before the screensaver started is the preview in System
+    // Settings. It is full size and can share a process with the screensaver itself.
+    @objc private func saverDidStart(_ note: Notification) {
+        if isAnimating { isSettingsPreview = true }
     }
 
-    // Told apart by size, as isPreview is not reliable on macOS 14 and later.
+    // Quitting would also take away the preview, or an open Options panel, so spare those.
+    @objc private func saverWillStop(_ note: Notification) {
+        guard !isSmall, !isSettingsPreview else { return }
+        if Self.views.allObjects.contains(where: { $0.isSettingsPreview && $0.window != nil }) {
+            stopAnimation()
+        } else {
+            exit(0)
+        }
+    }
+
+    // The live preview in the Options panel. isPreview is not reliable on macOS 14 and later.
     private var isSmall: Bool { bounds.width < 600 }
 
     override func makeBackingLayer() -> CALayer {
@@ -775,6 +797,12 @@ final class MatrixSaverView: ScreenSaverView {
         guard let queue = queue, let pipeline = pipeline, let surprisePipeline = surprisePipeline, let atlas = atlas,
               let metalLayer = metalLayer else { return }
 
+        // When about a second of frames has not reached the screen, only draw now and then to
+        // see whether they do again. Window visibility is no guide: macOS reports the running
+        // screensaver as covered.
+        if hasBeenSeen, unseenFrames >= 60, moment - lastDrawn < 0.5 { return }
+        lastDrawn = moment
+
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let size = CGSize(width: floor(bounds.width * scale), height: floor(bounds.height * scale))
         guard size.width >= 1, size.height >= 1 else { return }
@@ -825,8 +853,17 @@ final class MatrixSaverView: ScreenSaverView {
             }
         }
         encoder.endEncoding()
+        drawable.addPresentedHandler { [weak self] drawable in
+            let wasSeen = drawable.presentedTime > 0
+            DispatchQueue.main.async { self?.noteFrame(wasSeen: wasSeen) }
+        }
         buffer.present(drawable)
         buffer.commit()
+    }
+
+    private func noteFrame(wasSeen: Bool) {
+        if wasSeen { hasBeenSeen = true }
+        unseenFrames = wasSeen ? 0 : unseenFrames + 1
     }
 
     private func makeUniforms(size: CGSize, scale: CGFloat, moment: Double) -> Uniforms {

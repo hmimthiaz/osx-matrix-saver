@@ -112,7 +112,11 @@ shows each change, and nothing needs compiling again.
   versions use a 30 frames a second timer.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.
 - On macOS 14 and later, the host process can keep running after unlock. The full-screen view
-  quits it when macOS announces that the screensaver is stopping.
+  quits it when macOS announces that the screensaver is stopping, unless it is also showing the
+  preview in System Settings. macOS pauses that preview, which then shows a still picture until
+  System Settings is reopened.
+- When frames stop reaching the screen, such as when the preview is covered, it draws only about
+  twice a second until they are seen again.
 
 ## Troubleshooting
 
