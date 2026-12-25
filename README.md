@@ -7,9 +7,25 @@ A 3D falling green code screensaver for macOS, written in Swift and Metal.
 ## Requirements
 
 - macOS 11 or later (Apple silicon or Intel)
-- Apple's Command Line Tools. Full Xcode is not needed.
+- To build it yourself: Apple's Command Line Tools. Full Xcode is not needed.
 
-## Install
+## Download
+
+1. Download the zip from the [latest release](https://github.com/hmimthiaz/osx-matrix-saver/releases/latest)
+   and double-click it to unpack `Matrix Saver.saver`.
+2. The download is not notarised by Apple, so macOS blocks it by default. If you trust it, allow it
+   by running this in Terminal (change the path if you unpacked it elsewhere):
+
+   ```
+   xattr -dr com.apple.quarantine ~/Downloads/"Matrix Saver.saver"
+   ```
+
+3. Double-click `Matrix Saver.saver` to install it, then choose **Matrix Saver** in System Settings,
+   under Screen Saver.
+
+If you would rather not bypass that check, build it from source instead.
+
+## Build from source
 
 1. Install the Command Line Tools, if you don't have them:
 
@@ -36,7 +52,8 @@ To update later, run `git pull` and then `./build.sh install` again.
 ./build.sh build
 ```
 
-This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel.
+This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel. To make a zip
+for a release, run `./build.sh package`.
 
 ## Settings
 
@@ -63,7 +80,7 @@ shows each change, and nothing needs compiling again.
 
 | File | Purpose |
 | --- | --- |
-| `build.sh` | Compile, install and uninstall |
+| `build.sh` | Compile, install, package and uninstall |
 | `src/MatrixSaverView.swift` | The screensaver view and the Metal shader |
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/SettingsPanel.swift` | The Options panel |
@@ -91,8 +108,8 @@ If the screen is black, look for errors from the screensaver:
 log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
 ```
 
-The compiled screensaver is signed for local use only, so each person should build their own copy.
-Sharing a ready-made one would need an Apple Developer ID and notarisation.
+If macOS says a downloaded copy can't be opened or checked, follow step 2 under
+[Download](#download).
 
 ## Licence
 

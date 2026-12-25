@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: ./build.sh [build|install|uninstall|clean]
+# Usage: ./build.sh [build|install|package|uninstall|clean]
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -36,10 +36,17 @@ case "${1:-build}" in
     cp -R "$BUNDLE" "$DEST"
     killall legacyScreenSaver 2>/dev/null || true
     echo "Installed. Choose \"$NAME\" in System Settings, under Screen Saver." ;;
+  package)
+    build
+    ZIP="build/Matrix-Saver-$(plutil -extract CFBundleShortVersionString raw src/Info.plist).zip"
+    rm -f "$ZIP"
+    ditto -c -k --norsrc --keepParent "$BUNDLE" "$ZIP"
+    echo "Packaged $ZIP"
+    shasum -a 256 "$ZIP" ;;
   uninstall)
     rm -rf "$DEST"
     killall legacyScreenSaver 2>/dev/null || true
     echo "Removed $NAME." ;;
   clean) rm -rf build ;;
-  *) echo "Usage: ./build.sh [build|install|uninstall|clean]"; exit 1 ;;
+  *) echo "Usage: ./build.sh [build|install|package|uninstall|clean]"; exit 1 ;;
 esac
