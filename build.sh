@@ -2,25 +2,10 @@
 # Usage: ./build.sh [build|install|uninstall|clean]
 set -euo pipefail
 cd "$(dirname "$0")"
-source ./config.sh
 
 NAME="Matrix Saver"
 BUNDLE="build/$NAME.saver"
 DEST="$HOME/Library/Screen Savers/$NAME.saver"
-
-# Swift has no -D flags with values, so config.sh becomes a small Swift file.
-write_config() {
-  cat > build/Config.swift <<EOF
-import CoreGraphics
-
-enum Config {
-    static let cellWidth: CGFloat = $CELL_WIDTH
-    static let flySpeed: Float = $FLY_SPEED
-    static let speed: Float = $SPEED
-    static let trail = SIMD3<Float>($TRAIL)
-}
-EOF
-}
 
 build() {
   if ! xcode-select -p >/dev/null 2>&1; then
@@ -30,12 +15,11 @@ build() {
   rm -rf "$BUNDLE"
   mkdir -p "$BUNDLE/Contents/MacOS"
   cp src/Info.plist "$BUNDLE/Contents/Info.plist"
-  write_config
   local arch slices=()
   for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -O -wmo -module-name MatrixSaver \
       -target "$arch-apple-macos11.0" -emit-library -Xlinker -bundle \
-      src/MatrixSaverView.swift build/Config.swift -o "build/MatrixSaver-$arch"
+      src/*.swift -o "build/MatrixSaver-$arch"
     slices+=("build/MatrixSaver-$arch")
   done
   xcrun lipo -create "${slices[@]}" -output "$BUNDLE/Contents/MacOS/MatrixSaver"

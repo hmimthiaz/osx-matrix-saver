@@ -2,7 +2,7 @@
 
 A 3D falling green code screensaver for macOS, written in Swift and Metal.
 
-![Preview](preview.png)
+![Matrix Saver flying through the rain](preview.gif)
 
 ## Requirements
 
@@ -38,16 +38,17 @@ To update later, run `git pull` and then `./build.sh install` again.
 
 This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel.
 
-## Customise
+## Settings
 
-Edit `config.sh`, then run `./build.sh install` again.
+In System Settings, go to Screen Saver, choose **Matrix Saver** and click **Options**. A live preview
+shows each change, and nothing needs compiling again.
 
 | Setting | What it does |
 | --- | --- |
-| `CELL_WIDTH` | Character size in points at a middle distance. Bigger means larger, fewer characters |
-| `FLY_SPEED` | Average camera speed. `0` stops the forward movement, `2.0` is twice as fast |
-| `SPEED` | How fast the characters fall. `0.5` is slow, `2.0` is fast |
-| `TRAIL` | Trail colour as red, green and blue, each from 0 to 1. Try `"1.00, 0.60, 0.10"` for amber |
+| Character size | Size of the characters at a middle distance. Larger means fewer characters |
+| Camera speed | Average speed of the flight. **Still** stops the forward movement |
+| Rain speed | How fast the characters fall |
+| Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 
 ## Uninstall
 
@@ -60,9 +61,10 @@ Edit `config.sh`, then run `./build.sh install` again.
 
 | File | Purpose |
 | --- | --- |
-| `config.sh` | Character size, camera speed, falling speed and trail colour |
 | `build.sh` | Compile, install and uninstall |
 | `src/MatrixSaverView.swift` | The screensaver view and the Metal shader |
+| `src/Settings.swift` | The settings, with loading and saving |
+| `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 
 ## How it works
@@ -75,7 +77,6 @@ Edit `config.sh`, then run `./build.sh install` again.
 - The camera speeds up, slows down and sways along a path that is different on every run.
 - The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel
   from the time and a random seed. Each column has two drops with their own speed and trail length.
-- `build.sh` turns `config.sh` into `build/Config.swift`, which is compiled with the view.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.
 - On macOS 14 and later, the host process can keep running after unlock. The view quits it
   when macOS announces that the screensaver is stopping.

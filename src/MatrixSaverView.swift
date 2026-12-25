@@ -2,15 +2,18 @@ import Metal
 import QuartzCore
 import ScreenSaver
 import simd
+import SwiftUI
 
 // Must match the Uniforms struct in the shader below. One unit of distance is one column width.
 private struct Uniforms {
     var camera: simd_float4x4
+    var trail: SIMD3<Float>
     var depth: Float         // how far the camera can see
     var halfWidth: Float     // columns stand this far to each side
     var halfHeight: Float    // and reach this far up and down
     var travel: Float        // progress through the current lap, 0 to 1
     var time: Float
+    var rainSpeed: Float
     var fade: Float
     var lap: UInt32          // how many times the camera has flown the full depth
     var columns: UInt32      // the most there can be; the shader leaves some out
@@ -22,9 +25,7 @@ private let glyphWidth = 128
 private let glyphHeight = 160
 
 private let shaderSettings = """
-#define RAIN_SPEED float(\(Config.speed))
 #define RAIN_CELL_ASPECT float(\(Float(glyphHeight) / Float(glyphWidth)))
-#define RAIN_COLOUR \(Config.trail.x), \(Config.trail.y), \(Config.trail.z)
 
 """
 
@@ -35,11 +36,13 @@ using namespace metal;
 
 struct Uniforms {
     float4x4 camera;
+    float3 trail;
     float depth;
     float halfWidth;
     float halfHeight;
     float travel;
     float time;
+    float rainSpeed;
     float fade;
     uint lap;
     uint columns;
@@ -125,7 +128,7 @@ fragment float4 rainFragment(ColumnVertex in [[stage_in]],
     float head = 0.0;
     for (uint i = 0; i < 2; i++) {
         uint k = u.seed + i * 101u;
-        float speed = mix(5.0, 17.0, hash01(in.id, k, 1u)) * RAIN_SPEED;
+        float speed = mix(5.0, 17.0, hash01(in.id, k, 1u)) * u.rainSpeed;
         float len = mix(10.0, 34.0, hash01(in.id, k, 2u));
         int cycle = int(mix(60.0, 120.0, hash01(in.id, k, 3u)));
         int front = int(u.time * speed + hash01(in.id, k, 4u) * float(cycle));
@@ -149,9 +152,8 @@ fragment float4 rainFragment(ColumnVertex in [[stage_in]],
     float2 edge = smoothstep(0.0, 0.25, uv) * smoothstep(0.0, 0.25, 1.0 - uv);
     soft *= edge.x * edge.y;   // stops the glow ending in a hard box
 
-    float3 trail = float3(RAIN_COLOUR);
-    float3 tint = mix(trail * (0.25 + 0.75 * glow), float3(0.85, 1.0, 0.90), head);
-    float3 colour = tint * sharp * glow + trail * soft * glow * (0.30 + 0.60 * head);
+    float3 tint = mix(u.trail * (0.25 + 0.75 * glow), 0.85 + 0.15 * u.trail, head);
+    float3 colour = tint * sharp * glow + u.trail * soft * glow * (0.30 + 0.60 * head);
     return float4(colour * in.light * u.fade, 1.0);
 }
 """#
@@ -187,6 +189,10 @@ struct CameraPath {
 // The Objective-C name must match NSPrincipalClass in Info.plist.
 @objc(MatrixSaverView)
 final class MatrixSaverView: ScreenSaverView {
+    var settings = Settings.load(from: Settings.store)
+    private var settingsWindow: NSWindow?
+    private static let settingsChanged = Notification.Name("local.matrixsaver.saver.settingsChanged")
+
     private let device = MTLCreateSystemDefaultDevice()
     private let start = CACurrentMediaTime()
     private let seed = UInt32.random(in: 0..<100_000)
@@ -216,6 +222,10 @@ final class MatrixSaverView: ScreenSaverView {
         setUpMetal()
         wantsLayer = true
 
+        // Previews can run in another process, so this has to reach beyond our own.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(reloadSettings), name: Self.settingsChanged, object: nil)
+
         // Since macOS 14 the host process can keep running after unlock.
         // Quit it when the screensaver ends so it does not use power.
         if #available(macOS 14.0, *) {
@@ -225,6 +235,10 @@ final class MatrixSaverView: ScreenSaverView {
                 name: Notification.Name("com.apple.screensaver.willstop"),
                 object: nil)
         }
+    }
+
+    @objc private func reloadSettings(_ note: Notification) {
+        settings = .load(from: Settings.store)
     }
 
     @objc private func saverWillStop(_ note: Notification) {
@@ -369,25 +383,27 @@ final class MatrixSaverView: ScreenSaverView {
         let width = Float(size.width), height = Float(size.height)
 
         // Smaller characters in the little System Settings preview.
-        let cellWidth = Float((bounds.width < 600 ? 6 : Config.cellWidth) * scale)
+        let cellWidth = Float(settings.cellWidth * (bounds.width < 600 ? 0.43 : 1) * Double(scale))
         let viewSlope: Float = 0.577   // half the screen height per unit of distance: 60 degrees
         let focal = height / 2 / viewSlope
-        let normalDistance = focal / cellWidth   // where characters appear at CELL_WIDTH
+        let normalDistance = focal / cellWidth   // where characters appear at their set size
         let depth = normalDistance * 3
         let halfWidth = depth * (viewSlope * width / height * 1.15 + 0.15)
 
         // At normal speed, crossing the full depth takes 25 seconds.
-        let laps = path.distance(at: time) * Double(Config.flySpeed) / 25
+        let laps = path.distance(at: time) * settings.flySpeed / 25
         let lap = laps.rounded(.down)
 
         return Uniforms(
             camera: cameraMatrix(time: time, focal: focal, width: width, height: height,
                                  near: normalDistance * 0.05),
+            trail: settings.trail,
             depth: depth,
             halfWidth: halfWidth,
             halfHeight: depth * 0.9,
             travel: Float(laps - lap),
             time: Float(time),
+            rainSpeed: Float(settings.rainSpeed),
             fade: Float(min(time / 1.5, 1)),
             lap: UInt32(truncatingIfNeeded: Int(lap)),
             columns: UInt32(halfWidth * 5),
@@ -405,6 +421,32 @@ final class MatrixSaverView: ScreenSaverView {
         return projection * simd_float4x4(path.rotation(at: time))
     }
 
-    override var hasConfigureSheet: Bool { false }
-    override var configureSheet: NSWindow? { nil }
+    override var hasConfigureSheet: Bool { true }
+
+    override var configureSheet: NSWindow? {
+        if settingsWindow == nil {
+            let panel = SettingsPanel(
+                settings: .load(from: Settings.store),
+                onSave: { [weak self] settings in
+                    settings.save(to: Settings.store)
+                    DistributedNotificationCenter.default().postNotificationName(
+                        Self.settingsChanged, object: nil, userInfo: nil, deliverImmediately: true)
+                    self?.closeSettings()
+                },
+                onCancel: { [weak self] in self?.closeSettings() })
+            settingsWindow = NSWindow(contentViewController: NSHostingController(rootView: panel))
+            settingsWindow?.isReleasedWhenClosed = false
+        }
+        return settingsWindow
+    }
+
+    private func closeSettings() {
+        guard let window = settingsWindow else { return }
+        settingsWindow = nil
+        if let parent = window.sheetParent {
+            parent.endSheet(window)
+        } else {
+            window.close()
+        }
+    }
 }

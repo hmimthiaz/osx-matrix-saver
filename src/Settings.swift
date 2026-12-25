@@ -1,0 +1,48 @@
+import AppKit
+import ScreenSaver
+
+struct Settings: Equatable {
+    static let cellWidthRange = 8.0...32.0
+    static let flySpeedRange = 0.0...3.0
+    static let rainSpeedRange = 0.25...3.0
+    static let unitRange = 0.0...1.0
+
+    var cellWidth = 14.0    // character width in points at a middle distance
+    var flySpeed = 1.0      // average camera speed; 0 stops the forward movement
+    var rainSpeed = 1.0
+    var hue = 0.38
+    var saturation = 0.9
+
+    var trail: SIMD3<Float> {
+        let colour = NSColor(deviceHue: hue, saturation: saturation, brightness: 1, alpha: 1)
+        return SIMD3(Float(colour.redComponent), Float(colour.greenComponent), Float(colour.blueComponent))
+    }
+
+    static var store: UserDefaults? {
+        Bundle(for: MatrixSaverView.self).bundleIdentifier.flatMap { ScreenSaverDefaults(forModuleWithName: $0) }
+    }
+
+    // Saved values can be edited outside the app, so anything out of range is corrected.
+    static func load(from store: UserDefaults?) -> Settings {
+        func value(_ key: String, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
+            guard let saved = store?.object(forKey: key) as? Double, saved.isFinite else { return fallback }
+            return min(max(saved, range.lowerBound), range.upperBound)
+        }
+        let standard = Settings()
+        return Settings(
+            cellWidth: value("cellWidth", cellWidthRange, standard.cellWidth),
+            flySpeed: value("flySpeed", flySpeedRange, standard.flySpeed),
+            rainSpeed: value("rainSpeed", rainSpeedRange, standard.rainSpeed),
+            hue: value("hue", unitRange, standard.hue),
+            saturation: value("saturation", unitRange, standard.saturation))
+    }
+
+    func save(to store: UserDefaults?) {
+        store?.set(cellWidth, forKey: "cellWidth")
+        store?.set(flySpeed, forKey: "flySpeed")
+        store?.set(rainSpeed, forKey: "rainSpeed")
+        store?.set(hue, forKey: "hue")
+        store?.set(saturation, forKey: "saturation")
+        store?.synchronize()
+    }
+}
