@@ -43,6 +43,8 @@ This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and In
 In System Settings, go to Screen Saver, choose **Matrix Saver** and click **Options**. A live preview
 shows each change, and nothing needs compiling again.
 
+<img src="options.png" width="478" alt="The Options panel, with a live preview, sliders and colour choices">
+
 | Setting | What it does |
 | --- | --- |
 | Character size | Size of the characters at a middle distance. Larger means fewer characters |
