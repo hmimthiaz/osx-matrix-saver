@@ -13,7 +13,7 @@ private struct Uniforms {
     var time: Float
     var fade: Float
     var lap: UInt32          // how many times the camera has flown the full depth
-    var columns: UInt32
+    var columns: UInt32      // the most there can be; the shader leaves some out
     var seed: UInt32
     var glyphs: UInt32
 }
@@ -66,6 +66,14 @@ static float hash01(uint a, uint b, uint c) {
     return float(hashInt(a, b, c) >> 8) / 16777216.0;
 }
 
+// The share of columns present at a place along the flight, from 0.2 to 1. It depends on the
+// place and not the time, so a column never appears or vanishes in view.
+static float rainDensity(float place, uint seed) {
+    float broad = sin(6.2832 * (place / 2.3 + hash01(seed, 4u, 0u)));
+    float narrow = sin(6.2832 * (place / 0.9 + hash01(seed, 5u, 0u)));
+    return 0.6 + 0.25 * broad + 0.15 * narrow;
+}
+
 // Each instance is one column. Once the camera passes it, it returns in the distance
 // with a new id, so it has a new position and new characters.
 vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
@@ -78,13 +86,22 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     }
     uint id = hashInt(index, lap, u.seed);
 
+    ColumnVertex out;
+    float place = float(lap) + (float(index) + 0.5) / float(u.columns);
+    if (hash01(id, u.seed, 6u) >= rainDensity(place, u.seed)) {
+        out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen, so it is never drawn
+        out.cell = float2(0.0);
+        out.light = 0.0;
+        out.id = id;
+        return out;
+    }
+
     // Golden ratio steps spread the columns evenly; the hash hides the pattern.
     float across = fract(float(index) * 0.618034 + 0.05 * hash01(id, u.seed, 2u) + hash01(lap, u.seed, 3u));
     float side = float(corner & 1u);
     float end = float(corner >> 1u) * 2.0 - 1.0;
     float3 world = float3((across * 2.0 - 1.0) * u.halfWidth + side, end * u.halfHeight, along * u.depth);
 
-    ColumnVertex out;
     out.position = u.camera * float4(world, 1.0);
     out.cell = float2(side, 1024.0 - world.y / RAIN_CELL_ASPECT);
     // Fade in from the distance, and fade out before a column fills the screen.
@@ -137,12 +154,41 @@ fragment float4 rainFragment(ColumnVertex in [[stage_in]],
 }
 """#
 
+// A camera path that is different on every run. Adding waves whose lengths never line up
+// gives smooth movement that does not visibly repeat.
+struct CameraPath {
+    private static let surges: [(size: Double, rate: Double)] = [(0.35, 0.27), (0.25, 0.61), (0.15, 0.137)]
+    private let phases = (0..<6).map { _ in Double.random(in: 0..<(2 * .pi)) }
+
+    // Distance flown, in seconds of normal-speed flight. The speed drifts between 0.25 and
+    // 1.75 times normal. This is the exact sum of that speed, so it never jumps.
+    func distance(at time: Double) -> Double {
+        zip(Self.surges, phases).reduce(time) { total, wave in
+            let (surge, phase) = wave
+            return total + surge.size / surge.rate * (sin(surge.rate * time + phase) - sin(phase))
+        }
+    }
+
+    func rotation(at time: Double) -> simd_quatf {
+        let yaw = simd_quatf(angle: 0.10 * sway(time, rate: 0.11, phase: phases[3]), axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: 0.12 * sway(time, rate: 0.083, phase: phases[4]), axis: [1, 0, 0])
+        let roll = simd_quatf(angle: 0.05 * sway(time, rate: 0.061, phase: phases[5]), axis: [0, 0, 1])
+        return roll * pitch * yaw
+    }
+
+    // Always between -1 and 1.
+    private func sway(_ time: Double, rate: Double, phase: Double) -> Float {
+        Float(0.65 * sin(rate * time + phase) + 0.35 * sin(rate * 2.618 * time + phase * 3))
+    }
+}
+
 // The Objective-C name must match NSPrincipalClass in Info.plist.
 @objc(MatrixSaverView)
 final class MatrixSaverView: ScreenSaverView {
     private let device = MTLCreateSystemDefaultDevice()
     private let start = CACurrentMediaTime()
     private let seed = UInt32.random(in: 0..<100_000)
+    private let path = CameraPath()
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var atlas: MTLTexture?
@@ -329,7 +375,7 @@ final class MatrixSaverView: ScreenSaverView {
         let halfWidth = depth * (viewSlope * width / height * 1.15 + 0.15)
 
         // At normal speed, crossing the full depth takes 25 seconds.
-        let laps = time * Double(Config.flySpeed) / 25
+        let laps = path.distance(at: time) * Double(Config.flySpeed) / 25
         let lap = laps.rounded(.down)
 
         return Uniforms(
@@ -342,23 +388,19 @@ final class MatrixSaverView: ScreenSaverView {
             time: Float(time),
             fade: Float(min(time / 1.5, 1)),
             lap: UInt32(truncatingIfNeeded: Int(lap)),
-            columns: UInt32(halfWidth * 3),
+            columns: UInt32(halfWidth * 5),
             seed: seed,
             glyphs: glyphCount)
     }
 
-    // A slow sway, so the view never feels locked in place.
     private func cameraMatrix(time: Double, focal: Float, width: Float, height: Float,
                               near: Float) -> simd_float4x4 {
-        let yaw = simd_quatf(angle: 0.10 * Float(sin(time * 0.11)), axis: [0, 1, 0])
-        let pitch = simd_quatf(angle: 0.12 * Float(sin(time * 0.083)), axis: [1, 0, 0])
-        let roll = simd_quatf(angle: 0.05 * Float(sin(time * 0.061)), axis: [0, 0, 1])
         let projection = simd_float4x4(columns: (
             [2 * focal / width, 0, 0, 0],
             [0, 2 * focal / height, 0, 0],
             [0, 0, 1, 1],
             [0, 0, -near, 0]))
-        return projection * simd_float4x4(roll * pitch * yaw)
+        return projection * simd_float4x4(path.rotation(at: time))
     }
 
     override var hasConfigureSheet: Bool { false }

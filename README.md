@@ -34,6 +34,9 @@ After installing, choose **Matrix Saver** in System Settings, under Screen Saver
 - At launch, each character is drawn once into a Metal texture array.
 - The columns stand in 3D space and a camera flies slowly through them. When the camera passes
   a column, the column returns in the distance with new characters.
+- The rain is thicker in some places than others, so the camera passes through downpours and
+  clearings.
+- The camera speeds up, slows down and sways along a path that is different on every run.
 - The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel
   from the time and a random seed. Each column has two drops with their own speed and trail length.
 - `build.sh` turns `config.sh` into `build/Config.swift`, which is compiled with the view.
