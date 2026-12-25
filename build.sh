@@ -39,11 +39,14 @@ case "${1:-build}" in
     echo "Installed. Choose \"$NAME\" in System Settings, under Screen Saver." ;;
   package)
     build
-    ZIP="build/Matrix-Saver-$(plutil -extract CFBundleShortVersionString raw src/Info.plist).zip"
+    VERSION=$(plutil -extract CFBundleShortVersionString raw src/Info.plist)
+    ZIP="build/Matrix-Saver-$VERSION.zip"
     rm -f "$ZIP"
     ditto -c -k --norsrc --keepParent "$BUNDLE" "$ZIP"
     echo "Packaged $ZIP"
-    shasum -a 256 "$ZIP" ;;
+    echo "After publishing this exact zip as v$VERSION, put these lines in install.sh:"
+    echo "VERSION=\"$VERSION\""
+    echo "SHA256=\"$(shasum -a 256 "$ZIP" | cut -d' ' -f1)\"" ;;
   uninstall)
     rm -rf "$DEST"
     killall legacyScreenSaver 2>/dev/null || true

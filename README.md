@@ -26,7 +26,8 @@ Paste this into Terminal:
 curl -fsSL https://raw.githubusercontent.com/hmimthiaz/osx-matrix-saver/main/install.sh | bash
 ```
 
-[The script](install.sh) downloads the latest release and installs it for the current user. Then choose
+[The script](install.sh) downloads the latest release, checks it against a known checksum and installs it
+for the current user. Then choose
 **Matrix Saver** in System Settings, under Screen Saver. If it isn't listed, or still shows an older
 version, quit and reopen System Settings. To update later, run the same line again.
 
@@ -78,7 +79,8 @@ To update later, run `git pull` and then `./build.sh install` again.
 ```
 
 This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel. To make a zip
-for a release, run `./build.sh package`.
+for a release, run `./build.sh package`. After publishing that zip, copy the version and checksum it
+prints into `install.sh`, or the one-line install stays on the old version.
 
 ## Settings
 
