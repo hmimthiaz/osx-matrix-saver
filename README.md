@@ -93,7 +93,9 @@ shows each change, and nothing needs compiling again.
 | File | Purpose |
 | --- | --- |
 | `build.sh` | Compile, install, package and uninstall |
-| `src/MatrixSaverView.swift` | The screensaver view and the Metal shader |
+| `src/MatrixSaverView.swift` | The screensaver view: drawing, timing, and starting and stopping |
+| `src/Shader.swift` | The Metal shader and the data it shares with the view |
+| `src/Flight.swift` | The camera path, explosions and slow motion |
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/Shows.swift` | The typed messages and the clock |
 | `src/SettingsPanel.swift` | The Options panel |
@@ -117,7 +119,7 @@ shows each change, and nothing needs compiling again.
 - Once in a while characters fall into place to show the time, then crumble away.
 - The camera speeds up, slows down and leans into gentle turns along a winding path that is
   different on every run. Characters are flat, so every column turns to face it.
-- The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel
+- The shader (`shader` in `Shader.swift`) places every column and works out every pixel
   from the time and a random seed. Each column has two drops with their own speed and trail length.
 - On macOS 14 and later, frames are drawn in step with the display, up to 60 a second. Older
   versions use a 30 frames a second timer.

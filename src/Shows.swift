@@ -1,16 +1,5 @@
 import AppKit
 
-// One character drawn flat on the screen. Must match the ScreenCharacter struct in the shader.
-// Positions and sizes run from -1 to 1 across the screen.
-struct ScreenCharacter {
-    var centre: SIMD2<Float>
-    var size: SIMD2<Float>
-    var glyph: UInt32
-    var light: Float
-    var white: Float      // 0 for the rain colour, 1 for almost white
-    var mirrored: Float
-}
-
 // Something that takes over the screen for a while. Times are in real seconds.
 protocol Show {
     var length: Double { get }
