@@ -1,39 +1,57 @@
 import Metal
 import QuartzCore
 import ScreenSaver
+import simd
 
-// Must match the Uniforms struct in the shader below.
+// Must match the Uniforms struct in the shader below. One unit of distance is one column width.
 private struct Uniforms {
-    var cell: SIMD2<Float>   // normal character cell size in pixels
-    var height: Float        // screen height in pixels
+    var camera: simd_float4x4
+    var depth: Float         // how far the camera can see
+    var halfWidth: Float     // columns stand this far to each side
+    var halfHeight: Float    // and reach this far up and down
+    var travel: Float        // progress through the current lap, 0 to 1
     var time: Float
     var fade: Float
+    var lap: UInt32          // how many times the camera has flown the full depth
+    var columns: UInt32
     var seed: UInt32
     var glyphs: UInt32
 }
 
-private let glyphWidth = 64
-private let glyphHeight = 80
+private let glyphWidth = 128
+private let glyphHeight = 160
 
 private let shaderSettings = """
 #define RAIN_SPEED float(\(Config.speed))
-#define RAIN_SIZE_VARIATION float(\(Config.sizeVariation))
+#define RAIN_CELL_ASPECT float(\(Float(glyphHeight) / Float(glyphWidth)))
 #define RAIN_COLOUR \(Config.trail.x), \(Config.trail.y), \(Config.trail.z)
 
 """
 
-// The whole effect is computed per pixel on the GPU, so CPU use stays tiny.
+// The columns are placed and drawn entirely on the GPU, so CPU use stays tiny.
 private let shader = #"""
 #include <metal_stdlib>
 using namespace metal;
 
 struct Uniforms {
-    float2 cell;
-    float height;
+    float4x4 camera;
+    float depth;
+    float halfWidth;
+    float halfHeight;
+    float travel;
     float time;
     float fade;
+    uint lap;
+    uint columns;
     uint seed;
     uint glyphs;
+};
+
+struct ColumnVertex {
+    float4 position [[position]];
+    float2 cell;                // across the column (0 to 1), and down it in rows
+    float light [[flat]];
+    uint id [[flat]];
 };
 
 static uint hashInt(uint a, uint b, uint c) {
@@ -48,78 +66,74 @@ static float hash01(uint a, uint b, uint c) {
     return float(hashInt(a, b, c) >> 8) / 16777216.0;
 }
 
-// The screen is split into blocks three normal columns wide. Each row here is one way to
-// fill a block, in twelfths of its width, so mixed sizes always fit without overlapping.
-constant uint kLayouts[7][4] = {
-    {4, 4, 4, 0},   // normal size
-    {6, 6, 0, 0},
-    {3, 3, 6, 0},
-    {6, 3, 3, 0},
-    {8, 4, 0, 0},
-    {4, 8, 0, 0},
-    {3, 3, 3, 3},
-};
+// Each instance is one column. Once the camera passes it, it returns in the distance
+// with a new id, so it has a new position and new characters.
+vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                               constant Uniforms &u [[buffer(0)]]) {
+    float along = (float(index) + hash01(index, u.seed, 1u)) / float(u.columns) - u.travel;
+    uint lap = u.lap;
+    if (along < 0.0) {
+        along += 1.0;
+        lap += 1u;
+    }
+    uint id = hashInt(index, lap, u.seed);
 
-vertex float4 rainVertex(uint id [[vertex_id]]) {
-    float2 p = float2((id << 1) & 2, id & 2);
-    return float4(p * 2.0 - 1.0, 0.0, 1.0);
+    // Golden ratio steps spread the columns evenly; the hash hides the pattern.
+    float across = fract(float(index) * 0.618034 + 0.05 * hash01(id, u.seed, 2u) + hash01(lap, u.seed, 3u));
+    float side = float(corner & 1u);
+    float end = float(corner >> 1u) * 2.0 - 1.0;
+    float3 world = float3((across * 2.0 - 1.0) * u.halfWidth + side, end * u.halfHeight, along * u.depth);
+
+    ColumnVertex out;
+    out.position = u.camera * float4(world, 1.0);
+    out.cell = float2(side, 1024.0 - world.y / RAIN_CELL_ASPECT);
+    // Fade in from the distance, and fade out before a column fills the screen.
+    out.light = min(1.5 * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
+    out.id = id;
+    return out;
 }
 
-fragment float4 rainFragment(float4 pos [[position]],
+fragment float4 rainFragment(ColumnVertex in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
                              texture2d_array<float> atlas [[texture(0)]]) {
     constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
 
-    float blockWidth = u.cell.x * 3.0;
-    uint block = uint(pos.x / blockWidth);
-    float x = fract(pos.x / blockWidth) * 12.0;
-    bool varied = hash01(block, u.seed, 11u) < RAIN_SIZE_VARIATION;
-    uint layout = varied ? 1u + hashInt(block, u.seed, 12u) % 6u : 0u;
-
-    uint slot = 0;
-    float left = 0.0;
-    while (slot < 3 && x >= left + float(kLayouts[layout][slot])) {
-        left += float(kLayouts[layout][slot]);
-        slot++;
-    }
-    float units = float(kLayouts[layout][slot]);
-    float cellHeight = u.cell.y * units / 4.0;
-    float rows = ceil(u.height / cellHeight);
-    float lod = max(log2(float(atlas.get_height()) / cellHeight), 0.0);
-
-    uint col = block * 4u + slot;
-    uint row = uint(pos.y / cellHeight);
-    float2 uv = float2((x - left) / units, fract(pos.y / cellHeight));
-    uv.x = 1.0 - uv.x;   // mirrored characters
+    float lod = max(log2(fwidth(in.cell.y) * float(atlas.get_height())), 0.0);
+    int row = int(in.cell.y);
+    float2 uv = float2(1.0 - in.cell.x, fract(in.cell.y));   // mirrored characters
 
     float glow = 0.0;
     float head = 0.0;
     for (uint i = 0; i < 2; i++) {
         uint k = u.seed + i * 101u;
-        float speed = mix(5.0, 17.0, hash01(col, k, 1u)) * RAIN_SPEED;
-        float len = mix(10.0, 34.0, hash01(col, k, 2u));
-        float cycle = rows + len + hash01(col, k, 3u) * rows;
-        float t = u.time * speed + hash01(col, k, 4u) * cycle;
-        float d = floor(fmod(t, cycle)) - float(row);
-        if (d >= 0.0 && d < len) {
+        float speed = mix(5.0, 17.0, hash01(in.id, k, 1u)) * RAIN_SPEED;
+        float len = mix(10.0, 34.0, hash01(in.id, k, 2u));
+        int cycle = int(mix(60.0, 120.0, hash01(in.id, k, 3u)));
+        int front = int(u.time * speed + hash01(in.id, k, 4u) * float(cycle));
+        int behind = (front - row) % cycle;
+        float d = float(behind < 0 ? behind + cycle : behind);
+        if (d < len) {
             glow = max(glow, pow(1.0 - d / len, 1.4));
             if (d < 0.5) head = 1.0;
         }
     }
+    if (glow <= 0.0) return float4(0.0);
 
     // Each cell swaps its character at its own pace; a few change quickly.
-    float pick = hash01(col, row, u.seed + 7u);
+    float pick = hash01(in.id, uint(row), u.seed + 7u);
     float rate = pick > 0.93 ? 9.0 : mix(0.2, 1.4, pick);
     uint tick = uint(u.time * rate + pick * 50.0);
-    uint glyph = hashInt(col * 4099u + row, tick, u.seed) % u.glyphs;
+    uint glyph = hashInt(in.id + uint(row), tick, u.seed) % u.glyphs;
 
     float sharp = atlas.sample(smp, uv, glyph, level(lod)).r;
-    float soft = atlas.sample(smp, uv, glyph, level(lod + 2.5)).r;
+    float soft = atlas.sample(smp, uv, glyph, level(clamp(lod + 2.5, 4.5, 5.0))).r;
+    float2 edge = smoothstep(0.0, 0.25, uv) * smoothstep(0.0, 0.25, 1.0 - uv);
+    soft *= edge.x * edge.y;   // stops the glow ending in a hard box
 
     float3 trail = float3(RAIN_COLOUR);
     float3 tint = mix(trail * (0.25 + 0.75 * glow), float3(0.85, 1.0, 0.90), head);
     float3 colour = tint * sharp * glow + trail * soft * glow * (0.30 + 0.60 * head);
-    return float4(colour * u.fade, 1.0);
+    return float4(colour * in.light * u.fade, 1.0);
 }
 """#
 
@@ -192,7 +206,12 @@ final class MatrixSaverView: ScreenSaverView {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "rainVertex")
             descriptor.fragmentFunction = library.makeFunction(name: "rainFragment")
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            // Light adds up, so columns can be drawn in any order without sorting.
+            let target = descriptor.colorAttachments[0]!
+            target.pixelFormat = .bgra8Unorm
+            target.isBlendingEnabled = true
+            target.sourceRGBBlendFactor = .one
+            target.destinationRGBBlendFactor = .one
             pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
             NSLog("MatrixSaver: shader setup failed: %@", "\(error)")
@@ -225,8 +244,8 @@ final class MatrixSaverView: ScreenSaverView {
             return
         }
 
-        let font = NSFont(name: "HiraginoSans-W5", size: 56)
-            ?? .monospacedSystemFont(ofSize: 56, weight: .medium)
+        let font = NSFont(name: "HiraginoSans-W5", size: 112)
+            ?? .monospacedSystemFont(ofSize: 112, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
         let cell = CGRect(x: 0, y: 0, width: glyphWidth, height: glyphHeight)
 
@@ -274,18 +293,7 @@ final class MatrixSaverView: ScreenSaverView {
             metalLayer.drawableSize = size
         }
 
-        // Smaller characters in the little System Settings preview.
-        let width = bounds.width < 600 ? 6 : Config.cellWidth
-        let cellWidth = Float((width * scale).rounded())
-        let cellHeight = (cellWidth * Float(glyphHeight) / Float(glyphWidth)).rounded()
-        let time = Float(CACurrentMediaTime() - start)
-        var uniforms = Uniforms(
-            cell: SIMD2(cellWidth, cellHeight),
-            height: Float(size.height),
-            time: time,
-            fade: min(time / 1.5, 1),
-            seed: seed,
-            glyphs: glyphCount)
+        var uniforms = makeUniforms(size: size, scale: scale)
 
         guard let drawable = metalLayer.nextDrawable() else { return }
         let pass = MTLRenderPassDescriptor()
@@ -297,12 +305,60 @@ final class MatrixSaverView: ScreenSaverView {
         guard let buffer = queue.makeCommandBuffer(),
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(atlas, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.drawPrimitives(
+            type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+            instanceCount: Int(uniforms.columns))
         encoder.endEncoding()
         buffer.present(drawable)
         buffer.commit()
+    }
+
+    private func makeUniforms(size: CGSize, scale: CGFloat) -> Uniforms {
+        let time = CACurrentMediaTime() - start
+        let width = Float(size.width), height = Float(size.height)
+
+        // Smaller characters in the little System Settings preview.
+        let cellWidth = Float((bounds.width < 600 ? 6 : Config.cellWidth) * scale)
+        let viewSlope: Float = 0.577   // half the screen height per unit of distance: 60 degrees
+        let focal = height / 2 / viewSlope
+        let normalDistance = focal / cellWidth   // where characters appear at CELL_WIDTH
+        let depth = normalDistance * 3
+        let halfWidth = depth * (viewSlope * width / height * 1.15 + 0.15)
+
+        // At normal speed, crossing the full depth takes 25 seconds.
+        let laps = time * Double(Config.flySpeed) / 25
+        let lap = laps.rounded(.down)
+
+        return Uniforms(
+            camera: cameraMatrix(time: time, focal: focal, width: width, height: height,
+                                 near: normalDistance * 0.05),
+            depth: depth,
+            halfWidth: halfWidth,
+            halfHeight: depth * 0.9,
+            travel: Float(laps - lap),
+            time: Float(time),
+            fade: Float(min(time / 1.5, 1)),
+            lap: UInt32(truncatingIfNeeded: Int(lap)),
+            columns: UInt32(halfWidth * 3),
+            seed: seed,
+            glyphs: glyphCount)
+    }
+
+    // A slow sway, so the view never feels locked in place.
+    private func cameraMatrix(time: Double, focal: Float, width: Float, height: Float,
+                              near: Float) -> simd_float4x4 {
+        let yaw = simd_quatf(angle: 0.10 * Float(sin(time * 0.11)), axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: 0.12 * Float(sin(time * 0.083)), axis: [1, 0, 0])
+        let roll = simd_quatf(angle: 0.05 * Float(sin(time * 0.061)), axis: [0, 0, 1])
+        let projection = simd_float4x4(columns: (
+            [2 * focal / width, 0, 0, 0],
+            [0, 2 * focal / height, 0, 0],
+            [0, 0, 1, 1],
+            [0, 0, -near, 0]))
+        return projection * simd_float4x4(roll * pitch * yaw)
     }
 
     override var hasConfigureSheet: Bool { false }

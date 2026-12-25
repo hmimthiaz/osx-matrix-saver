@@ -1,6 +1,6 @@
 # Matrix Saver
 
-A falling green code screensaver for macOS, written in Swift and Metal.
+A 3D falling green code screensaver for macOS, written in Swift and Metal.
 
 ![Preview](preview.png)
 
@@ -24,7 +24,7 @@ After installing, choose **Matrix Saver** in System Settings, under Screen Saver
 
 | File | Purpose |
 | --- | --- |
-| `config.sh` | Character size, size variation, speed and trail colour |
+| `config.sh` | Character size, camera speed, falling speed and trail colour |
 | `build.sh` | Compile, install and uninstall |
 | `src/MatrixSaverView.swift` | The screensaver view and the Metal shader |
 | `src/Info.plist` | Bundle details |
@@ -32,8 +32,10 @@ After installing, choose **Matrix Saver** in System Settings, under Screen Saver
 ## How it works
 
 - At launch, each character is drawn once into a Metal texture array.
-- The shader (`kShader` in `MatrixSaverView.swift`) works out every pixel from the time and a
-  random seed. Columns come in a mix of sizes, and each one has two drops with their own speed and trail length.
+- The columns stand in 3D space and a camera flies slowly through them. When the camera passes
+  a column, the column returns in the distance with new characters.
+- The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel
+  from the time and a random seed. Each column has two drops with their own speed and trail length.
 - `build.sh` turns `config.sh` into `build/Config.swift`, which is compiled with the view.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.
 - On macOS 14 and later, the host process can keep running after unlock. The view quits it

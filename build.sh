@@ -15,7 +15,7 @@ import CoreGraphics
 
 enum Config {
     static let cellWidth: CGFloat = $CELL_WIDTH
-    static let sizeVariation: Float = $SIZE_VARIATION
+    static let flySpeed: Float = $FLY_SPEED
     static let speed: Float = $SPEED
     static let trail = SIMD3<Float>($TRAIL)
 }
