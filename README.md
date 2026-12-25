@@ -162,6 +162,11 @@ log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
 If macOS says a downloaded copy can't be opened or checked, follow step 2 under
 [Download by hand](#download-by-hand).
 
+## Credits
+
+Made by [Imthiaz Rafiq](https://github.com/hmimthiaz) with help from
+[Claude](https://claude.com/claude-code), Anthropic's AI assistant.
+
 ## Licence
 
 [MIT](LICENSE)
