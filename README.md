@@ -68,7 +68,7 @@ shows each change, and nothing needs compiling again.
 | Camera speed | Average speed of the flight. **Still** stops the forward movement |
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
-| Surprises | How often exploding boxes and golden balls appear, with bullet time and Smith's takeover: **Off**, **Sometimes** or **Often** |
+| Surprises | How often the extras appear: explosions, typed messages and the time. **Off**, **Sometimes** or **Often** |
 
 ## Uninstall
 
@@ -84,6 +84,7 @@ shows each change, and nothing needs compiling again.
 | `build.sh` | Compile, install, package and uninstall |
 | `src/MatrixSaverView.swift` | The screensaver view and the Metal shader |
 | `src/Settings.swift` | The settings, with loading and saving |
+| `src/Shows.swift` | The typed messages and the clock |
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
@@ -100,6 +101,9 @@ shows each change, and nothing needs compiling again.
   golden ball for Agent Smith, or sometimes both at once.
 - When Smith explodes, the columns around him turn gold for a few seconds.
 - Some explosions trigger bullet time: everything almost stops while the camera swings around it.
+- Once in a while the rain cuts out and a line from the film types itself, sometimes using your
+  first name.
+- Once in a while characters fall into place to show the time, then crumble away.
 - The camera speeds up, slows down and leans into gentle turns along a winding path that is
   different on every run. Characters are flat, so every column turns to face it.
 - The shader (`shader` in `MatrixSaverView.swift`) places every column and works out every pixel

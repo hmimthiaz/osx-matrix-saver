@@ -120,7 +120,7 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     uint id = hashInt(index, lap, u.seed);
 
     ColumnVertex out;
-    float place = float(lap) + (float(index) + 0.5) / float(u.columns);
+    float place = float(int(lap)) + (float(index) + 0.5) / float(u.columns);
     if (hash01(id, u.seed, 6u) >= rainDensity(place, u.seed)) {
         out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen, so it is never drawn
         out.cell = float2(0.0);
@@ -149,7 +149,7 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     world.xz += (side - 0.5) * float2(u.facing.y, -u.facing.x);
 
     out.position = u.camera * float4(world, 1.0);
-    out.cell = float2(side, 1024.0 - world.y / RAIN_CELL_ASPECT);
+    out.cell = float2(side, 2048.0 - world.y / RAIN_CELL_ASPECT);
     // Fade in from the distance, and fade out before a column fills the screen.
     bool agent = hash01(id, u.seed, 8u) < kAgentShare;
     out.colour = agent ? kAgentColour : u.trail;
@@ -320,6 +320,45 @@ fragment float4 surpriseFragment(SurpriseVertex in [[stage_in]],
     float ink = atlas.sample(smp, in.uv, in.glyph).r;
     return float4(in.colour * ink, 1.0);
 }
+
+// Must match ScreenCharacter in Swift.
+struct ScreenCharacter {
+    float2 centre;
+    float2 size;
+    uint glyph;
+    float light;
+    float white;
+    float mirrored;
+};
+
+struct ScreenVertex {
+    float4 position [[position]];
+    float2 uv;
+    float3 colour [[flat]];
+    uint glyph [[flat]];
+};
+
+vertex ScreenVertex screenVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                                 constant Uniforms &u [[buffer(0)]],
+                                 constant ScreenCharacter *characters [[buffer(1)]]) {
+    ScreenCharacter it = characters[index];
+    float2 side = float2(float(corner & 1u), float(corner >> 1u));
+    ScreenVertex out;
+    out.position = float4(it.centre + (side - 0.5) * it.size, 0.0, 1.0);
+    out.uv = float2(it.mirrored > 0.5 ? 1.0 - side.x : side.x, 1.0 - side.y);
+    out.colour = mix(u.trail, 0.85 + 0.15 * u.trail, it.white) * it.light;
+    out.glyph = it.glyph;
+    return out;
+}
+
+fragment float4 screenFragment(ScreenVertex in [[stage_in]],
+                               texture2d_array<float> atlas [[texture(0)]]) {
+    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float sharp = atlas.sample(smp, in.uv, in.glyph).r;
+    float soft = atlas.sample(smp, in.uv, in.glyph, level(4.5)).r;
+    float2 edge = smoothstep(0.0, 0.25, in.uv) * smoothstep(0.0, 0.25, 1.0 - in.uv);
+    return float4(in.colour * (sharp + 0.35 * soft * edge.x * edge.y), 1.0);
+}
 """#
 
 // Where the camera is and which way it faces. Angles are in radians.
@@ -428,7 +467,7 @@ struct Surprise {
     }
 }
 
-private func smooth(_ value: Double, from start: Double, to end: Double) -> Double {
+func smooth(_ value: Double, from start: Double, to end: Double) -> Double {
     let x = min(max((value - start) / (end - start), 0), 1)
     return x * x * x * (x * (x * 6 - 15) + 10)
 }
@@ -505,20 +544,25 @@ struct CameraView {
 final class MatrixSaverView: ScreenSaverView {
     var settings = Settings.load(from: Settings.store) {
         didSet {
-            // Show one soon after the choice changes, so its effect can be seen.
-            if settings.surprises != oldValue.surprises { nextSurprise = lastTime + 1 }
+            // Show some soon after the choice changes, so its effect can be seen.
+            if settings.surprises != oldValue.surprises {
+                nextSurprise = lastTime + 1
+                nextShow = lastRealTime + 10
+            }
         }
     }
     private var lastTime = 0.0   // on the screensaver's own clock, which bullet time slows
-    private var lastRealTime = 0.0
+    private var lastRealTime = 0.0   // seconds spent running, at normal speed
+    private var lastMoment = CACurrentMediaTime()
     private var bulletTime: BulletTime?
     private var camera: CameraView?
     private var takeover: Takeover?
+    private var show: (begun: Double, act: Show)?
+    private var nextShow = Double.random(in: 15...35)
     private var settingsWindow: NSWindow?
     private static let settingsChanged = Notification.Name("local.matrixsaver.saver.settingsChanged")
 
     private let device = MTLCreateSystemDefaultDevice()
-    private let start = CACurrentMediaTime()
     private let seed = UInt32.random(in: 0..<100_000)
     private let path = CameraPath()
     private var progress = Progress()
@@ -527,6 +571,7 @@ final class MatrixSaverView: ScreenSaverView {
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var surprisePipeline: MTLRenderPipelineState?
+    private var screenPipeline: MTLRenderPipelineState?
     private var atlas: MTLTexture?
     private var glyphCount: UInt32 = 0
     private var metalLayer: CAMetalLayer?
@@ -596,6 +641,7 @@ final class MatrixSaverView: ScreenSaverView {
         do {
             let library = try device.makeLibrary(source: shaderSettings + shader, options: nil)
             pipeline = try makePipeline(device, library, vertex: "rainVertex", fragment: "rainFragment")
+            screenPipeline = try makePipeline(device, library, vertex: "screenVertex", fragment: "screenFragment")
             surprisePipeline = try makePipeline(device, library, vertex: "surpriseVertex", fragment: "surpriseFragment")
         } catch {
             NSLog("MatrixSaver: shader setup failed: %@", "\(error)")
@@ -620,9 +666,7 @@ final class MatrixSaverView: ScreenSaverView {
 
     // Draws every character once into a texture array, one slice each.
     private func buildAtlas(device: MTLDevice, queue: MTLCommandQueue) {
-        // Full-width katakana: the half-width forms are drawn narrow and look squashed.
-        let katakana = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
-        let glyphs = (katakana + "0123456789:.=*+-<>|").map { String($0) }
+        let glyphs = (Glyphs.rain + Glyphs.text).map { String($0) }
 
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .r8Unorm, width: glyphWidth, height: glyphHeight, mipmapped: true)
@@ -644,7 +688,7 @@ final class MatrixSaverView: ScreenSaverView {
 
         let font = NSFont(name: "HiraginoSans-W5", size: 112)
             ?? .monospacedSystemFont(ofSize: 112, weight: .medium)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+        let typewriter = NSFont.monospacedSystemFont(ofSize: 112, weight: .medium)
         let cell = CGRect(x: 0, y: 0, width: glyphWidth, height: glyphHeight)
 
         NSGraphicsContext.saveGraphicsState()
@@ -652,6 +696,8 @@ final class MatrixSaverView: ScreenSaverView {
         for (slice, glyph) in glyphs.enumerated() {
             context.setFillColor(gray: 0, alpha: 1)
             context.fill(cell)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: slice < Glyphs.rain.count ? font : typewriter, .foregroundColor: NSColor.white]
             let size = glyph.size(withAttributes: attributes)
             let origin = NSPoint(x: (cell.width - size.width) / 2, y: (cell.height - size.height) / 2)
             glyph.draw(at: origin, withAttributes: attributes)
@@ -667,7 +713,7 @@ final class MatrixSaverView: ScreenSaverView {
         blit.endEncoding()
         buffer.commit()
 
-        glyphCount = UInt32(glyphs.count)
+        glyphCount = UInt32(Glyphs.rain.count)
         atlas = texture
     }
 
@@ -719,7 +765,7 @@ final class MatrixSaverView: ScreenSaverView {
             metalLayer.drawableSize = size
         }
 
-        var uniforms = makeUniforms(size: size, scale: scale, now: moment - start)
+        var uniforms = makeUniforms(size: size, scale: scale, moment: moment)
 
         guard let drawable = metalLayer.nextDrawable() else { return }
         let pass = MTLRenderPassDescriptor()
@@ -747,12 +793,23 @@ final class MatrixSaverView: ScreenSaverView {
                 type: .triangleStrip, vertexStart: 0, vertexCount: 4,
                 instanceCount: it.count)
         }
+
+        if let show = show, let screenPipeline = screenPipeline, let device = device {
+            let characters = show.act.characters(at: lastRealTime - show.begun, aspect: Double(size.width / size.height))
+            if !characters.isEmpty, let data = device.makeBuffer(
+                bytes: characters, length: characters.count * MemoryLayout<ScreenCharacter>.stride) {
+                encoder.setRenderPipelineState(screenPipeline)
+                encoder.setVertexBuffer(data, offset: 0, index: 1)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: characters.count)
+            }
+        }
         encoder.endEncoding()
         buffer.present(drawable)
         buffer.commit()
     }
 
-    private func makeUniforms(size: CGSize, scale: CGFloat, now: Double) -> Uniforms {
+    private func makeUniforms(size: CGSize, scale: CGFloat, moment: Double) -> Uniforms {
         let width = Float(size.width), height = Float(size.height)
 
         // Smaller characters in the little System Settings preview.
@@ -766,10 +823,16 @@ final class MatrixSaverView: ScreenSaverView {
         let widest = min(atan(viewSlope * width / height) + turned, 1.36)
         let halfWidth = depth * (tan(widest) - tan(turned) + 0.25)
 
-        let time = lastTime + max(now - lastRealTime, 0) * (bulletTime?.clockRate(at: now) ?? 1)
+        // After a pause, such as display sleep, carry on from where we were.
+        let elapsed = min(max(moment - lastMoment, 0), 0.25)
+        lastMoment = max(moment, lastMoment)
+        let now = lastRealTime + elapsed
+        let time = lastTime + elapsed * (bulletTime?.clockRate(at: now) ?? 1)
+            * (show.map { $0.act.clockRate(at: now - $0.begun) } ?? 1)
+        lastRealTime = now
         lastTime = time
-        lastRealTime = max(now, lastRealTime)
 
+        updateShow(now: now)
         progress.advance(to: time, along: path, settings: settings)
         updateSurprises(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
 
@@ -791,7 +854,7 @@ final class MatrixSaverView: ScreenSaverView {
             travel: Float(camera.forward - lap),
             time: Float(time),
             fallen: Float(progress.fallen),
-            fade: Float(min(time / 1.5, 1)),
+            fade: Float(min(time / 1.5, 1) * (show.map { $0.act.rainLevel(at: now - $0.begun) } ?? 1)),
             takeover: takeover.map {
                 SIMD4(Float($0.sideways - camera.sideways) * depth, Float($0.forward - camera.forward) * depth,
                       Float($0.reach(at: time)) * depth, Float($0.strength(at: time)))
@@ -800,6 +863,15 @@ final class MatrixSaverView: ScreenSaverView {
             columns: UInt32(halfWidth * 5),
             seed: seed,
             glyphs: glyphCount)
+    }
+
+    // Now and then the rain gives way to a typed message or the time.
+    private func updateShow(now: Double) {
+        if let current = show, now - current.begun > current.act.length { show = nil }
+        guard let wait = settings.surprises.showWait, now >= nextShow, show == nil, bulletTime == nil else { return }
+        let act: Show = Bool.random() ? Message.random() : ClockFace()
+        show = (now, act)
+        nextShow = now + act.length + Double.random(in: wait)
     }
 
     private func updateSurprises(time: Double, now: Double, reach: SIMD2<Double>) {

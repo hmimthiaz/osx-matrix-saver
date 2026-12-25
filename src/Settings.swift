@@ -13,6 +13,15 @@ struct Settings: Equatable {
             case .often: return 6...20
             }
         }
+
+        // Seconds between one takeover of the whole screen and the next.
+        var showWait: ClosedRange<Double>? {
+            switch self {
+            case .off: return nil
+            case .sometimes: return 45...120
+            case .often: return 15...35
+            }
+        }
     }
 
     static let cellWidthRange = 8.0...32.0
