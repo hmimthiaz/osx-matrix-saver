@@ -7,18 +7,54 @@ A 3D falling green code screensaver for macOS, written in Swift and Metal.
 ## Requirements
 
 - macOS 11 or later (Apple silicon or Intel)
-- Apple's Command Line Tools: `xcode-select --install`
+- Apple's Command Line Tools. Full Xcode is not needed.
 
-## Commands
+## Install
+
+1. Install the Command Line Tools, if you don't have them:
+
+   ```
+   xcode-select --install
+   ```
+
+2. Download the code, compile it and install it for the current user:
+
+   ```
+   git clone https://github.com/hmimthiaz/osx-matrix-saver.git
+   cd osx-matrix-saver
+   ./build.sh install
+   ```
+
+3. Open System Settings, go to Screen Saver and choose **Matrix Saver**. If it isn't listed, or
+   still shows an older version, quit and reopen System Settings.
+
+To update later, run `git pull` and then `./build.sh install` again.
+
+## Compile without installing
 
 ```
-./build.sh install     # compile and install for the current user
-./build.sh build       # compile only, into build/
-./build.sh uninstall   # remove it
-./build.sh clean       # delete build/
+./build.sh build
 ```
 
-After installing, choose **Matrix Saver** in System Settings, under Screen Saver.
+This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel.
+
+## Customise
+
+Edit `config.sh`, then run `./build.sh install` again.
+
+| Setting | What it does |
+| --- | --- |
+| `CELL_WIDTH` | Character size in points at a middle distance. Bigger means larger, fewer characters |
+| `FLY_SPEED` | Average camera speed. `0` stops the forward movement, `2.0` is twice as fast |
+| `SPEED` | How fast the characters fall. `0.5` is slow, `2.0` is fast |
+| `TRAIL` | Trail colour as red, green and blue, each from 0 to 1. Try `"1.00, 0.60, 0.10"` for amber |
+
+## Uninstall
+
+```
+./build.sh uninstall   # remove the screensaver
+./build.sh clean       # delete the build folder
+```
 
 ## Files
 
@@ -52,5 +88,9 @@ If the screen is black, look for errors from the screensaver:
 log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
 ```
 
-The build is signed for local use only. Sharing it with other people would need an Apple
-Developer ID and notarisation.
+The compiled screensaver is signed for local use only, so each person should build their own copy.
+Sharing a ready-made one would need an Apple Developer ID and notarisation.
+
+## Licence
+
+[MIT](LICENSE)
