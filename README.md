@@ -18,7 +18,22 @@ Now and then, something else turns up in the rain:
 - macOS 11 or later (Apple silicon or Intel)
 - To build it yourself: Apple's Command Line Tools. Full Xcode is not needed.
 
-## Download
+## Install
+
+Paste this into Terminal:
+
+```
+curl -fsSL https://raw.githubusercontent.com/hmimthiaz/osx-matrix-saver/main/install.sh | bash
+```
+
+[The script](install.sh) downloads the latest release and installs it for the current user. Then choose
+**Matrix Saver** in System Settings, under Screen Saver. If it isn't listed, or still shows an older
+version, quit and reopen System Settings. To update later, run the same line again.
+
+The release is not notarised by Apple. macOS blocks such files when a browser downloads them, but not
+when `curl` does, so only run this if you trust it. Otherwise, build it from source.
+
+## Download by hand
 
 1. Download the zip from the [latest release](https://github.com/hmimthiaz/osx-matrix-saver/releases/latest)
    and double-click it to unpack `Matrix Saver.saver`.
@@ -84,14 +99,17 @@ shows each change, and nothing needs compiling again.
 ## Uninstall
 
 ```
-./build.sh uninstall   # remove the screensaver
-./build.sh clean       # delete the build folder
+rm -rf ~/Library/"Screen Savers/Matrix Saver.saver"
 ```
+
+If you built it from source, `./build.sh uninstall` does the same, and `./build.sh clean` deletes the
+build folder.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
+| `install.sh` | Download and install the latest release |
 | `build.sh` | Compile, install, package and uninstall |
 | `src/MatrixSaverView.swift` | The screensaver view: drawing, timing, and starting and stopping |
 | `src/Shader.swift` | The Metal shader and the data it shares with the view |
@@ -140,7 +158,7 @@ log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
 ```
 
 If macOS says a downloaded copy can't be opened or checked, follow step 2 under
-[Download](#download).
+[Download by hand](#download-by-hand).
 
 ## Licence
 
