@@ -152,6 +152,7 @@ build folder.
   different on every run. Characters are flat, so every column turns to face it.
 - The shader (`shader` in `Shader.swift`) places every column and works out every pixel
   from the time and a random seed. Each column has two drops with their own speed and trail length.
+  Only the lit parts of a column are drawn, which saves over a third of the graphics work.
 - On macOS 14 and later, frames are drawn in step with the display, up to 60 a second. Older
   versions use a 30 frames a second timer.
 - The shader is compiled when the screensaver starts, so full Xcode is not needed.

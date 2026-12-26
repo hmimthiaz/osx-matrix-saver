@@ -19,6 +19,7 @@ struct Uniforms {
     var clearWidth: Float        // and this far to each side of the path
     var lap: UInt32          // how many times the camera has flown the full depth
     var columns: UInt32      // the most there can be; the shader leaves some out
+    var repeats: UInt32      // how often one drop can come up in the height of the view
     var seed: UInt32
     var glyphs: UInt32
 }
@@ -84,6 +85,7 @@ struct Uniforms {
     float clearWidth;
     uint lap;
     uint columns;
+    uint repeats;
     uint seed;
     uint glyphs;
 };
@@ -98,6 +100,7 @@ struct ColumnVertex {
     float light [[flat]];
     float3 colour [[flat]];
     uint id [[flat]];
+    uint drop [[flat]];         // which of the two drops this stretch belongs to
     int2 front [[flat]];        // for each of the two drops: its leading row,
     int2 cycle [[flat]];        // rows between repeats,
     float2 trail [[flat]];      // and trail length
@@ -186,19 +189,20 @@ static Drops findDrops(uint id, float fallen, uint seed) {
     return drops;
 }
 
+// How bright one drop makes a row. Exactly 1 means that the row leads the drop.
+static float dropGlow(int row, int front, int cycle, float trail) {
+    int behind = (front - row) % cycle;
+    float d = float(behind < 0 ? behind + cycle : behind);
+    if (d < 0.5) return 1.0;   // not left to pow, which rounds
+    return d < trail ? pow(1.0 - d / trail, 1.4) : 0.0;
+}
+
 // How bright a row is (x), and whether it leads a drop (y).
 static float2 rowGlow(int row, Drops drops) {
-    float2 glow = 0.0;
-    for (uint i = 0; i < 2; i++) {
-        int cycle = drops.cycle[i];
-        int behind = (drops.front[i] - row) % cycle;
-        float d = float(behind < 0 ? behind + cycle : behind);
-        if (d < drops.trail[i]) {
-            glow.x = max(glow.x, pow(1.0 - d / drops.trail[i], 1.4));
-            if (d < 0.5) glow.y = 1.0;
-        }
-    }
-    return glow;
+    float first = dropGlow(row, drops.front[0], drops.cycle[0], drops.trail[0]);
+    float second = dropGlow(row, drops.front[1], drops.cycle[1], drops.trail[1]);
+    float glow = max(first, second);
+    return float2(glow, glow == 1.0 ? 1.0 : 0.0);
 }
 
 // A bullet crossing the view. Must match ShotUniforms in Swift, which explains the parts.
@@ -268,39 +272,71 @@ static float debrisClock(float age, constant Shot &shot) {
     return 0.32 * age + 0.68 * (late < 1.0 ? 0.5 * late * late : late - 0.5);
 }
 
-// Each instance is one column.
+// The part of an upright line at this place that is in view, from its bottom to its top. Empty
+// when the line is off to the side. `reach` is how far the line spreads sideways.
+static float2 visibleHeights(float2 place, float reach, constant Uniforms &u) {
+    float4 middle = u.camera * float4(place.x, 0.0, place.y, 1.0);
+    float4 up = u.camera[1];
+    float bottom = (-middle.w - middle.y) / (up.y + up.w), top = (middle.w - middle.y) / (up.y - up.w);
+    float4 low = middle + up * bottom, high = middle + up * top;
+    float margin = reach * length(float3(u.camera[0].x, u.camera[1].x, u.camera[2].x));
+    bool isLeft = low.x < -low.w - margin && high.x < -high.w - margin;
+    bool isRight = low.x > low.w + margin && high.x > high.w + margin;
+    if (isLeft || isRight || max(low.w, high.w) <= 0.0) return float2(0.0);
+    return float2(bottom, top);
+}
+
+// Each instance is one lit stretch of a column: a drop with its trail. The dark parts between
+// them are never drawn, as they would cost as much as anything else.
 vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
                                constant Uniforms &u [[buffer(0)]], constant float *centres [[buffer(1)]],
                                constant Shot &shot [[buffer(2)]]) {
     ColumnVertex out = {};
-    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the column is needed
+    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the stretch is needed
     out.cycle = int2(1);
-    Column column = findColumn(index, u);
+    uint stretches = 2u * u.repeats;
+    uint stretch = index % stretches;
+    Column column = findColumn(index / stretches, u);
     if (!column.exists || isCleared(column.place, u, centres)) return out;
     uint id = column.id;
     float along = column.place.y / u.depth;
+
+    // Fade in from the distance, and fade out before a column fills the screen.
+    bool agent = hash01(id, u.seed, 8u) < kAgentShare;
+    out.light = min((agent ? 2.2 : 1.5) * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
+    if (out.light <= 0.0) return out;
+
+    float2 heights = visibleHeights(column.place, 0.5, u);
+    if (heights.x >= heights.y) return out;
+    // The rows in view, and one more at each end for the corners of a leaning column.
+    float first = 2047.0 - (heights.y - u.structure.y) / RAIN_CELL_ASPECT;
+    float last = 2049.0 - (heights.x - u.structure.y) / RAIN_CELL_ASPECT;
+
+    // Find the lowest repeat of this drop that is in view, then count upwards.
+    Drops drops = findDrops(id, u.fallen, u.seed);
+    out.drop = stretch % 2u;
+    int cycle = drops.cycle[out.drop], rows = int(ceil(drops.trail[out.drop]));
+    int front = drops.front[out.drop];
+    int lowest = front - cycle * int(floor((float(front - rows + 1) - last) / float(cycle)) + 1.0);
+    int leading = lowest - cycle * int(stretch / 2u);
+    if (float(leading + 1) <= first) return out;
+
     float side = float(corner & 1u);
-    float end = float(corner >> 1u) * 2.0 - 1.0;
-    float3 world = float3(column.place.x, end * u.halfHeight, column.place.y);
+    float cell = corner >> 1u == 0u ? min(float(leading + 1), last) : max(float(leading - rows + 1), first);
+    float3 world = float3(column.place.x, (2048.0 - cell) * RAIN_CELL_ASPECT + u.structure.y, column.place.y);
     out.across = shotView(column.place, shot);
 
     // Characters are flat, so every column turns to face the camera.
     world.xz += (side - 0.5) * float2(u.facing.y, -u.facing.x);
-
     out.position = u.camera * float4(world, 1.0);
-    out.cell = float2(side, 2048.0 - (world.y - u.structure.y) / RAIN_CELL_ASPECT);
-    // Fade in from the distance, and fade out before a column fills the screen.
-    bool agent = hash01(id, u.seed, 8u) < kAgentShare;
+    out.cell = float2(side, cell);
     out.colour = agent ? kAgentColour : u.trail;
 
     // Columns within Smith's reach turn gold, each at a slightly different moment.
-    float away = distance(world.xz, u.takeover.xy) * (0.75 + 0.5 * hash01(id, u.seed, 9u));
+    float away = distance(column.place, u.takeover.xy) * (0.75 + 0.5 * hash01(id, u.seed, 9u));
     float taken = 1.0 - smoothstep(0.8, 1.0, away / max(u.takeover.z, 0.001));
     out.colour = mix(out.colour, kAgentColour, taken * u.takeover.w);
-    out.light = min((agent ? 2.2 : 1.5) * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
     out.id = id;
-
-    Drops drops = findDrops(id, u.fallen, u.seed);
     out.front = drops.front;
     out.cycle = drops.cycle;
     out.trail = drops.trail;
@@ -335,16 +371,19 @@ fragment float4 rainFragment(ColumnVertex in [[stage_in]],
     int row = int(in.cell.y);
     float2 uv = float2(1.0 - in.cell.x, fract(in.cell.y));   // mirrored characters
 
+    // Where both drops light the same row, only the brighter one draws it.
+    uint i = in.drop, other = 1u - i;
+    float glow = dropGlow(row, in.front[i], in.cycle[i], in.trail[i]);
+    float rival = dropGlow(row, in.front[other], in.cycle[other], in.trail[other]);
+    if (glow <= 0.0 || rival > glow || (rival == glow && i == 1u)) return float4(0.0);
+
     if (shot.age >= 0.0) {
         float y = (2047.5 - float(row)) * RAIN_CELL_ASPECT + u.structure.y;
         Hit hit = findHit(in.across, y, in.id, row, shot);
         if (hit.age >= 0.0 && shot.age > hit.age && !isRefilled(hit, in.id, shot)) return float4(0.0);
     }
 
-    float2 glow = rowGlow(row, { in.front, in.cycle, in.trail });
-    if (glow.x <= 0.0) return float4(0.0);
-
-    return columnCharacter(atlas, u, in.id, row, uv, lod, glow.x, glow.y, in.colour, in.light);
+    return columnCharacter(atlas, u, in.id, row, uv, lod, glow, glow == 1.0 ? 1.0 : 0.0, in.colour, in.light);
 }
 
 // Must match StructureColumn in Swift.
