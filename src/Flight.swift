@@ -4,6 +4,7 @@ import simd
 // Where the camera is and which way it faces. Angles are in radians.
 struct CameraPose {
     var sideways: Double   // drift to the right, in seconds of normal-speed flight
+    var height: Double     // and up, away from the usual level
     var yaw: Float         // positive looks right
     var pitch: Float
     var bank: Float        // positive leans right
@@ -12,11 +13,45 @@ struct CameraPose {
 // A winding flight that is different on every run. Adding waves whose lengths never line up
 // gives smooth movement that does not visibly repeat.
 struct CameraPath {
-    static let steepestYaw: Float = 0.21   // about 12 degrees
+    static let secondsPerDepth = 25.0   // to fly as far as the camera can see, at normal speed
 
     private static let surges: [(size: Double, rate: Double)] = [(0.35, 0.27), (0.25, 0.61), (0.15, 0.137)]
     private static let turns: [(size: Double, rate: Double)] = [(0.11, 0.24), (0.066, 0.55)]
     private let phases = (0..<7).map { _ in Double.random(in: 0..<(2 * .pi)) }
+
+    // A movement added to the winding path, for progress from 0 to 1.
+    private struct Detour {
+        let start: Double
+        let length: Double
+        let sideways: (Double) -> Double
+        let height: (Double) -> Double
+
+        func progress(at distance: Double) -> Double {
+            min(max((distance - start) / length, 0), 1)
+        }
+    }
+    private var detour: Detour?
+    private var shift = 0.0   // left over from earlier detours
+
+    // Both must start at 0, and ease in and out of each end so the camera never jerks. The height
+    // must also end at 0.
+    mutating func addDetour(from start: Double, length: Double,
+                            sideways: @escaping (Double) -> Double, height: @escaping (Double) -> Double) {
+        shift += detour?.sideways(1) ?? 0
+        detour = Detour(start: start, length: length, sideways: sideways, height: height)
+    }
+
+    func height(at distance: Double) -> Double {
+        detour.map { $0.height($0.progress(at: distance)) } ?? 0
+    }
+
+    // How far the path has drifted to the right at this distance.
+    func sideways(at distance: Double) -> Double {
+        zip(Self.turns, phases[3...]).reduce(shift + (detour.map { $0.sideways($0.progress(at: distance)) } ?? 0)) { total, wave in
+            let (turn, phase) = wave
+            return total + turn.size / turn.rate * sin(turn.rate * distance + phase)
+        }
+    }
 
     // Distance flown at normal speed, which drifts between 0.25 and 1.75 times the average.
     func distance(at time: Double) -> Double {
@@ -28,20 +63,20 @@ struct CameraPath {
 
     func pose(at time: Double, distance: Double, flySpeed: Double) -> CameraPose {
         // The path winds with distance, not time, so the camera only turns as it flies.
-        var sideways = 0.0, slope = 0.0, curve = 0.0
-        for (turn, phase) in zip(Self.turns, phases[3...]) {
-            let angle = turn.rate * distance + phase
-            sideways += turn.size / turn.rate * sin(angle)
-            slope += turn.size * cos(angle)
-            curve -= turn.size * turn.rate * sin(angle)
-        }
+        // Looking at a stretch of it, and a little ahead, eases the camera into and out of bends.
+        let reach = 1.6, middle = distance + 0.5
+        let before = sideways(at: middle - reach), after = sideways(at: middle + reach)
+        let slope = (after - before) / (2 * reach)
+        let curve = (after - 2 * sideways(at: middle) + before) / (reach * reach)
+        let climb = (height(at: middle + reach) - height(at: middle - reach)) / (2 * reach)
 
         // Face along the path, lean into each turn, and glance around a little.
         return CameraPose(
-            sideways: sideways,
+            sideways: sideways(at: distance),
+            height: height(at: distance),
             yaw: Float(atan(slope) + 0.025 * sin(0.19 * time + phases[5])),
-            pitch: Float(0.06 * sin(0.083 * time + phases[6])),
-            bank: Float(0.11 * tanh(curve * 20) * min(flySpeed, 1)))
+            pitch: Float(atan(climb) + 0.06 * sin(0.083 * time + phases[6])),
+            bank: Float(0.11 * tanh(curve * 12) * min(flySpeed, 1)))
     }
 }
 
@@ -50,10 +85,14 @@ struct Progress {
     private(set) var flown = 0.0    // in seconds of normal-speed flight
     private(set) var fallen = 0.0   // in seconds of normal-speed rain
     private var time = 0.0
+    private var surging = 1.0       // 0 holds a steady speed
 
-    mutating func advance(to now: Double, along path: CameraPath, settings: Settings) {
+    mutating func advance(to now: Double, along path: CameraPath, settings: Settings, isSteady: Bool) {
         guard now > time else { return }
-        flown += (path.distance(at: now) - path.distance(at: time)) * settings.flySpeed
+        let elapsed = now - time
+        surging = isSteady ? max(surging - elapsed / 6, 0) : min(surging + elapsed / 6, 1)
+        let surged = path.distance(at: now) - path.distance(at: time)
+        flown += (elapsed + (surged - elapsed) * surging) * settings.flySpeed
         fallen += (now - time) * settings.rainSpeed
         time = now
     }
@@ -96,8 +135,8 @@ struct Surprise {
         let flownLater = flown + (path.distance(at: later) - path.distance(at: time)) * flySpeed
         let pose = path.pose(at: later, distance: flownLater, flySpeed: flySpeed)
         let ahead = Double.random(in: 0.14...0.32)
-        forward = flownLater / 25 + ahead
-        sideways = pose.sideways / 25
+        forward = flownLater / CameraPath.secondsPerDepth + ahead
+        sideways = pose.sideways / CameraPath.secondsPerDepth
             + ahead * (tan(Double(pose.yaw)) + reach.x * across)
         height = ahead * reach.y * Double.random(in: -0.5...0.5)
     }
@@ -155,13 +194,15 @@ struct Takeover {
 struct CameraView {
     var forward: Double
     var sideways: Double
+    var height: Double
     var yaw: Float
     var pitch: Float
     var bank: Float
 
     init(pose: CameraPose, flown: Double, bulletTime: BulletTime?, now: Double) {
-        forward = flown / 25
-        sideways = pose.sideways / 25
+        forward = flown / CameraPath.secondsPerDepth
+        sideways = pose.sideways / CameraPath.secondsPerDepth
+        height = pose.height / CameraPath.secondsPerDepth
         yaw = pose.yaw
         pitch = pose.pitch
         bank = pose.bank

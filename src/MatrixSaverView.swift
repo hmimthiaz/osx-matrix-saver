@@ -19,6 +19,7 @@ final class MatrixSaverView: ScreenSaverView {
                 show = nil
                 bulletTime = nil
                 takeover = nil
+                structure = nil
             }
         }
     }
@@ -35,14 +36,23 @@ final class MatrixSaverView: ScreenSaverView {
 
     private let device = MatrixSaverView.chooseDevice()
     private let seed = UInt32.random(in: 0..<100_000)
-    private let path = CameraPath()
+    private var path = CameraPath()
     private var progress = Progress()
     private var surprises: [Surprise] = []
     private var nextSurprise = Double.random(in: 8...25)
+    private var structure: BuiltStructure?
+    private var nextStructure = Double.random(in: 4...8)
+    private var lastStructure: Structure.Kind?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
     private var surprisePipeline: MTLRenderPipelineState?
     private var screenPipeline: MTLRenderPipelineState?
+    private var structurePipeline: MTLRenderPipelineState?
+    private var floorPipeline: MTLRenderPipelineState?
+    private var hidingPipeline: MTLRenderPipelineState?
+    private var hidesOthers: MTLDepthStencilState?      // for surfaces that hide what is behind them
+    private var canBeHidden: MTLDepthStencilState?   // for characters that can be hidden
+    private var depthTexture: MTLTexture?
     private var atlas: MTLTexture?
     private var glyphCount: UInt32 = 0
     private var metalLayer: CAMetalLayer?
@@ -148,24 +158,46 @@ final class MatrixSaverView: ScreenSaverView {
             pipeline = try makePipeline(device, library, vertex: "rainVertex", fragment: "rainFragment")
             screenPipeline = try makePipeline(device, library, vertex: "screenVertex", fragment: "screenFragment")
             surprisePipeline = try makePipeline(device, library, vertex: "surpriseVertex", fragment: "surpriseFragment")
+            structurePipeline = try makePipeline(device, library, vertex: "structureVertex", fragment: "structureFragment")
+            floorPipeline = try makePipeline(device, library, vertex: "floorVertex", fragment: "floorFragment")
+            hidingPipeline = try makePipeline(device, library, vertex: "hidingVertex", fragment: nil)
         } catch {
             NSLog("MatrixSaver: shader setup failed: %@", "\(error)")
             return
         }
+        let depth = MTLDepthStencilDescriptor()
+        depth.depthCompareFunction = .lessEqual
+        canBeHidden = device.makeDepthStencilState(descriptor: depth)
+        depth.isDepthWriteEnabled = true
+        hidesOthers = device.makeDepthStencilState(descriptor: depth)
         buildAtlas(device: device, queue: queue)
     }
 
+    // Only needed while a frame is drawn, so on Apple chips it never takes up memory.
+    private func depthTexture(for size: CGSize) -> MTLTexture? {
+        let width = Int(size.width), height = Int(size.height)
+        if let texture = depthTexture, texture.width == width, texture.height == height { return texture }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = device?.supportsFamily(.apple1) == true ? .memoryless : .private
+        depthTexture = device?.makeTexture(descriptor: descriptor)
+        return depthTexture
+    }
+
     private func makePipeline(_ device: MTLDevice, _ library: MTLLibrary,
-                              vertex: String, fragment: String) throws -> MTLRenderPipelineState {
+                              vertex: String, fragment: String?) throws -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: vertex)
-        descriptor.fragmentFunction = library.makeFunction(name: fragment)
+        descriptor.fragmentFunction = fragment.flatMap { library.makeFunction(name: $0) }
+        descriptor.depthAttachmentPixelFormat = .depth32Float
         // Light adds up, so everything can be drawn in any order without sorting.
         let target = descriptor.colorAttachments[0]!
         target.pixelFormat = .bgra8Unorm
         target.isBlendingEnabled = true
         target.sourceRGBBlendFactor = .one
         target.destinationRGBBlendFactor = .one
+        if fragment == nil { target.writeMask = [] }
         return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
@@ -284,6 +316,10 @@ final class MatrixSaverView: ScreenSaverView {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depthTexture(for: size)
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
 
         guard let buffer = queue.makeCommandBuffer(),
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -291,10 +327,34 @@ final class MatrixSaverView: ScreenSaverView {
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(atlas, index: 0)
         if uniforms.fade > 0 {   // nothing in the rain can be seen behind a typed message
+            if let built = structure, let hidingPipeline = hidingPipeline, let hidesOthers = hidesOthers {
+                encoder.setRenderPipelineState(hidingPipeline)
+                encoder.setDepthStencilState(hidesOthers)
+                encoder.setVertexBuffer(built.hiding, offset: 0, index: 1)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: built.structure.hiding.count)
+            }
+            if let canBeHidden = canBeHidden { encoder.setDepthStencilState(canBeHidden) }
+
+            let centres = structure?.structure.centres ?? [Float](repeating: 0, count: Structure.centreCount)
+            encoder.setVertexBytes(centres, length: centres.count * MemoryLayout<Float>.stride, index: 1)
             encoder.setRenderPipelineState(pipeline)
             encoder.drawPrimitives(
                 type: .triangleStrip, vertexStart: 0, vertexCount: 4,
                 instanceCount: Int(uniforms.columns))
+
+            if let built = structure, let structurePipeline = structurePipeline {
+                encoder.setRenderPipelineState(structurePipeline)
+                encoder.setVertexBuffer(built.columns, offset: 0, index: 1)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                    instanceCount: built.structure.columns.count)
+            }
+            if let floor = structure?.floor, let floorPipeline = floorPipeline {
+                encoder.setRenderPipelineState(floorPipeline)
+                encoder.setVertexBuffer(floor, offset: 0, index: 1)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: floor.length / MemoryLayout<FloorCorner>.stride)
+            }
 
             encoder.setRenderPipelineState(surprisePipeline)
             for it in surprises {
@@ -355,7 +415,8 @@ final class MatrixSaverView: ScreenSaverView {
         lastTime = time
 
         updateShow(now: now)
-        progress.advance(to: time, along: path, settings: settings)
+        progress.advance(to: time, along: path, settings: settings, isSteady: isNearStructure)
+        updateStructure(time: time, depth: Double(depth))
         updateSurprises(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
 
         // At normal speed, crossing the full depth takes 25 seconds.
@@ -381,16 +442,41 @@ final class MatrixSaverView: ScreenSaverView {
                 SIMD4(Float($0.sideways - camera.sideways) * depth, Float($0.forward - camera.forward) * depth,
                       Float($0.reach(at: time)) * depth, Float($0.strength(at: time)))
             } ?? .zero,
+            structure: structure?.structure.origin(from: camera) ?? SIMD3(0, Float(-camera.height) * depth, 0),
+            gap: structure?.structure.gap(from: camera) ?? .zero,
+            clearWidth: Float(Structure.clearWidth),
             lap: UInt32(truncatingIfNeeded: Int(lap)),
             columns: UInt32(halfWidth * 5),
             seed: seed,
             glyphs: glyphCount)
     }
 
+    // The usual drift in speed would rush the bends, so it stops a while before they begin.
+    private var isNearStructure: Bool {
+        structure.map { $0.structure.forward - progress.flown / CameraPath.secondsPerDepth < 0.5 } ?? false
+    }
+
+    // Now and then the rain ahead lines up into something to fly through.
+    private func updateStructure(time: Double, depth: Double) {
+        if let current = structure?.structure {
+            // A new character or screen size changes the scale, so it would no longer fit the path.
+            let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
+            if isPassed || current.depth != depth {
+                structure = nil
+                nextStructure = time + Double.random(in: 10...15)
+            }
+        }
+        guard settings.surprises != .off, settings.flySpeed > 0, time >= nextStructure, let device = device,
+              structure == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, show == nil,
+              let kind = Structure.Kind.allCases.filter({ $0 != lastStructure }).randomElement() else { return }
+        lastStructure = kind
+        structure = BuiltStructure(.make(kind, flown: progress.flown, depth: depth, path: &path), device: device)
+    }
+
     // Now and then the rain gives way to a typed message or the time.
     private func updateShow(now: Double) {
         if let current = show, now - current.begun > current.act.length { show = nil }
-        guard let wait = settings.surprises.showWait, now >= nextShow, show == nil, bulletTime == nil else { return }
+        guard let wait = settings.surprises.showWait, now >= nextShow, show == nil, bulletTime == nil, structure == nil else { return }
         let act: Show = Bool.random() ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
         show = (now, act)
         nextShow = now + act.length + Double.random(in: wait)
@@ -405,7 +491,7 @@ final class MatrixSaverView: ScreenSaverView {
             explode(surprises[i], time: time, now: now)
         }
 
-        guard let wait = settings.surprises.wait, time >= nextSurprise else { return }
+        guard let wait = settings.surprises.wait, time >= nextSurprise, structure == nil else { return }
         nextSurprise = time + Double.random(in: wait)
 
         let isDuel = Int.random(in: 0..<6) == 0
@@ -494,5 +580,25 @@ final class MatrixSaverView: ScreenSaverView {
         } else {
             window.close()
         }
+    }
+}
+
+// A structure, with its parts copied to where the graphics chip can read them.
+private struct BuiltStructure {
+    let structure: Structure
+    let columns: MTLBuffer
+    let hiding: MTLBuffer
+    let floor: MTLBuffer?   // not every structure has one
+
+    init?(_ structure: Structure, device: MTLDevice) {
+        guard let columns = device.makeBuffer(
+                bytes: structure.columns, length: structure.columns.count * MemoryLayout<StructureColumn>.stride),
+              let hiding = device.makeBuffer(
+                bytes: structure.hiding, length: structure.hiding.count * MemoryLayout<MTLPackedFloat3>.stride) else { return nil }
+        self.structure = structure
+        self.columns = columns
+        self.hiding = hiding
+        floor = structure.floor.isEmpty ? nil : device.makeBuffer(
+            bytes: structure.floor, length: structure.floor.count * MemoryLayout<FloorCorner>.stride)
     }
 }

@@ -14,6 +14,9 @@ struct Uniforms {
     var fallen: Float        // how long the rain has been falling, at normal speed
     var fade: Float
     var takeover: SIMD4<Float>   // Smith's reach: centre (x and z from the camera), radius, strength
+    var structure: SIMD3<Float>  // where the structure begins, from the camera; its height also moves the rain
+    var gap: SIMD2<Float>        // open rain is left out between these distances ahead
+    var clearWidth: Float        // and this far to each side of the path
     var lap: UInt32          // how many times the camera has flown the full depth
     var columns: UInt32      // the most there can be; the shader leaves some out
     var seed: UInt32
@@ -47,9 +50,11 @@ struct ScreenCharacter {
 
 let glyphWidth = 128
 let glyphHeight = 160
+let glyphAspect = Double(glyphHeight) / Double(glyphWidth)   // the height of a row, in column widths
 
 let shaderSettings = """
-#define RAIN_CELL_ASPECT float(\(Float(glyphHeight) / Float(glyphWidth)))
+#define RAIN_CELL_ASPECT float(\(glyphAspect))
+#define CENTRE_COUNT \(Structure.centreCount)
 
 """
 
@@ -71,6 +76,9 @@ struct Uniforms {
     float fallen;
     float fade;
     float4 takeover;   // Smith's reach: centre (x and z from the camera), radius, strength
+    float3 structure;
+    float2 gap;
+    float clearWidth;
     uint lap;
     uint columns;
     uint seed;
@@ -114,10 +122,20 @@ static float rainDensity(float place, uint seed) {
     return 0.3 + 0.7 * wave * wave;
 }
 
+// Whether a place, relative to the camera, is inside a structure. `centres` holds the path
+// through it. This also depends on the place and not the time.
+static bool isCleared(float2 place, constant Uniforms &u, constant float *centres) {
+    if (place.y <= u.gap.x || place.y >= u.gap.y) return false;
+    float step = (place.y - u.gap.x) / (u.gap.y - u.gap.x) * float(CENTRE_COUNT - 1);
+    uint i = min(uint(step), uint(CENTRE_COUNT - 2));
+    float centre = u.structure.x + mix(centres[i], centres[i + 1], step - float(i));
+    return abs(place.x - centre) < u.clearWidth;
+}
+
 // Each instance is one column. Once the camera passes it, it returns in the distance
 // with a new id, so it has a new position and new characters.
 vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
-                               constant Uniforms &u [[buffer(0)]]) {
+                               constant Uniforms &u [[buffer(0)]], constant float *centres [[buffer(1)]]) {
     float along = (float(index) + hash01(index, u.seed, 1u)) / float(u.columns) - u.travel;
     uint lap = u.lap;
     if (along < 0.0) {
@@ -126,19 +144,11 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     }
     uint id = hashInt(index, lap, u.seed);
 
-    ColumnVertex out;
+    ColumnVertex out = {};
+    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the column is needed
+    out.cycle = int2(1);
     float place = float(int(lap)) + (float(index) + 0.5) / float(u.columns);
-    if (hash01(id, u.seed, 6u) >= rainDensity(place, u.seed)) {
-        out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen, so it is never drawn
-        out.cell = float2(0.0);
-        out.light = 0.0;
-        out.colour = float3(0.0);
-        out.front = int2(0);
-        out.cycle = int2(1);
-        out.trail = float2(0.0);
-        out.id = id;
-        return out;
-    }
+    if (hash01(id, u.seed, 6u) >= rainDensity(place, u.seed)) return out;
 
     // Golden ratio steps spread the columns evenly; the hash hides the pattern. The steps use
     // whole numbers that wrap at 2^32, as large fractions round badly and make columns shake.
@@ -151,12 +161,13 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     // The columns repeat sideways, and always wrap round outside the view.
     across = fract(across - (u.sideways + centre) / (2.0 * u.halfWidth));
     float3 world = float3((across * 2.0 - 1.0) * u.halfWidth + centre, end * u.halfHeight, ahead);
+    if (isCleared(world.xz, u, centres)) return out;
 
     // Characters are flat, so every column turns to face the camera.
     world.xz += (side - 0.5) * float2(u.facing.y, -u.facing.x);
 
     out.position = u.camera * float4(world, 1.0);
-    out.cell = float2(side, 2048.0 - world.y / RAIN_CELL_ASPECT);
+    out.cell = float2(side, 2048.0 - (world.y - u.structure.y) / RAIN_CELL_ASPECT);
     // Fade in from the distance, and fade out before a column fills the screen.
     bool agent = hash01(id, u.seed, 8u) < kAgentShare;
     out.colour = agent ? kAgentColour : u.trail;
@@ -178,11 +189,30 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     return out;
 }
 
+// One character of a column. `glow` is how bright it is, and `head` how white.
+static float4 columnCharacter(texture2d_array<float> atlas, constant Uniforms &u, uint id, int row, float2 uv,
+                              float lod, float glow, float head, float3 tone, float light) {
+    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+    // Each cell swaps its character at its own pace; a few change quickly.
+    float pick = hash01(id, uint(row), u.seed + 7u);
+    float rate = pick > 0.93 ? 9.0 : mix(0.2, 1.4, pick);
+    uint tick = uint(u.time * rate + pick * 50.0);
+    uint glyph = hashInt(id + uint(row), tick, u.seed) % u.glyphs;
+
+    float sharp = atlas.sample(smp, uv, glyph, level(lod)).r;
+    float soft = atlas.sample(smp, uv, glyph, level(clamp(lod + 2.5, 4.5, 5.0))).r;
+    float2 edge = smoothstep(0.0, 0.25, uv) * smoothstep(0.0, 0.25, 1.0 - uv);
+    soft *= edge.x * edge.y;   // stops the glow ending in a hard box
+
+    float3 tint = mix(tone * (0.25 + 0.75 * glow), 0.85 + 0.15 * tone, head);
+    float3 colour = tint * sharp * glow + tone * soft * glow * (0.30 + 0.60 * head);
+    return float4(colour * light * u.fade, 1.0);
+}
+
 fragment float4 rainFragment(ColumnVertex in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
                              texture2d_array<float> atlas [[texture(0)]]) {
-    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
-
     float lod = max(log2(fwidth(in.cell.y) * float(atlas.get_height())), 0.0);
     int row = int(in.cell.y);
     float2 uv = float2(1.0 - in.cell.x, fract(in.cell.y));   // mirrored characters
@@ -201,20 +231,124 @@ fragment float4 rainFragment(ColumnVertex in [[stage_in]],
     }
     if (glow <= 0.0) return float4(0.0);
 
-    // Each cell swaps its character at its own pace; a few change quickly.
-    float pick = hash01(in.id, uint(row), u.seed + 7u);
-    float rate = pick > 0.93 ? 9.0 : mix(0.2, 1.4, pick);
-    uint tick = uint(u.time * rate + pick * 50.0);
-    uint glyph = hashInt(in.id + uint(row), tick, u.seed) % u.glyphs;
+    return columnCharacter(atlas, u, in.id, row, uv, lod, glow, head, in.colour, in.light);
+}
 
-    float sharp = atlas.sample(smp, uv, glyph, level(lod)).r;
-    float soft = atlas.sample(smp, uv, glyph, level(clamp(lod + 2.5, 4.5, 5.0))).r;
-    float2 edge = smoothstep(0.0, 0.25, uv) * smoothstep(0.0, 0.25, 1.0 - uv);
-    soft *= edge.x * edge.y;   // stops the glow ending in a hard box
+// Must match StructureColumn in Swift.
+struct StructureColumn {
+    float2 place;
+    float bottom;
+    float top;
+    uint id;
+    uint style;   // 0 plain, 1 edge, 2 tunnel
+};
 
-    float3 tint = mix(in.colour * (0.25 + 0.75 * glow), 0.85 + 0.15 * in.colour, head);
-    float3 colour = tint * sharp * glow + in.colour * soft * glow * (0.30 + 0.60 * head);
-    return float4(colour * in.light * u.fade, 1.0);
+struct StructureVertex {
+    float4 position [[position]];
+    float2 cell;                // across the column (0 to 1), and down it in rows
+    float light [[flat]];
+    uint id [[flat]];
+    int rows [[flat]];
+    int front [[flat]];         // the leading row of its drop
+    int cycle [[flat]];         // rows between drops
+    float least [[flat]];       // how bright it stays between drops
+    uint style [[flat]];
+};
+
+// Each instance is one column of a wall. Unlike the rain, it stays in place.
+vertex StructureVertex structureVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                                       constant Uniforms &u [[buffer(0)]],
+                                       constant StructureColumn *columns [[buffer(1)]]) {
+    constant StructureColumn &it = columns[index];
+    float side = float(corner & 1u);
+    bool isTop = corner >= 2u;
+    float2 middle = u.structure.xz + it.place;
+    float2 across = (side - 0.5) * float2(u.facing.y, -u.facing.x);   // facing the camera, like the rain
+    float ahead = dot(middle, u.facing);
+
+    StructureVertex out;
+    out.position = u.camera * float4(middle.x + across.x, u.structure.y + (isTop ? it.top : it.bottom), middle.y + across.y, 1.0);
+    out.rows = int(round((it.top - it.bottom) / RAIN_CELL_ASPECT));
+    out.cell = float2(side, isTop ? 0.0 : float(out.rows));
+    out.light = min(1.5 * pow(max(1.0 - length(middle) / u.depth, 0.0), 1.3), 1.0) * smoothstep(2.0, 7.0, ahead);
+    out.id = it.id;
+    out.cycle = int(mix(13.0, 20.0, hash01(it.id, u.seed, 1u)));
+    out.front = int(u.fallen * mix(5.0, 14.0, hash01(it.id, u.seed, 2u)) + 50.0 * hash01(it.id, u.seed, 3u));
+    out.least = it.style == 1u ? 0.65 : it.style == 2u ? 0.55 : 0.3;
+    out.style = it.style;
+    return out;
+}
+
+fragment float4 structureFragment(StructureVertex in [[stage_in]],
+                                  constant Uniforms &u [[buffer(0)]],
+                                  texture2d_array<float> atlas [[texture(0)]]) {
+    float lod = max(log2(fwidth(in.cell.y) * float(atlas.get_height())), 0.0);
+    int row = clamp(int(in.cell.y), 0, in.rows - 1);
+    int behind = (in.front - row) % in.cycle;
+    if (behind < 0) behind += in.cycle;
+
+    float glow = max(exp(-0.2 * float(behind)), in.least);
+    float head = behind == 0 ? 1.0 : 0.0;
+    if (in.style != 2u && (row == 0 || row == in.rows - 1)) {   // bright ends draw the top and bottom of the wall
+        glow = 1.0;
+        head = max(head, 0.35);
+    }
+    float2 uv = float2(1.0 - in.cell.x, fract(in.cell.y));
+    return columnCharacter(atlas, u, in.id, row, uv, lod, glow, head, u.trail, in.light);
+}
+
+// Must match FloorCorner in Swift.
+struct FloorCorner {
+    packed_float3 place;
+    float across;
+    float along;
+};
+
+struct FloorVertex {
+    float4 position [[position]];
+    float2 cell;   // columns from the middle, and rows from the start
+    float2 place;  // from the camera
+};
+
+vertex FloorVertex floorVertex(uint index [[vertex_id]], constant Uniforms &u [[buffer(0)]],
+                               constant FloorCorner *corners [[buffer(1)]]) {
+    constant FloorCorner &it = corners[index];
+    float3 place = u.structure + float3(it.place);
+    FloorVertex out;
+    out.position = u.camera * float4(place, 1.0);
+    out.cell = float2(it.across, it.along);
+    out.place = place.xz;
+    return out;
+}
+
+// Dim characters lying flat, so the walls still draw the eye.
+fragment float4 floorFragment(FloorVertex in [[stage_in]],
+                              constant Uniforms &u [[buffer(0)]],
+                              texture2d_array<float> atlas [[texture(0)]]) {
+    // Flat characters are squashed in the distance, so they fade out before they can shimmer.
+    float light = pow(max(1.0 - length(in.place) / (0.75 * u.depth), 0.0), 1.3) * smoothstep(2.0, 7.0, dot(in.place, u.facing));
+    float lod = max(log2(max(fwidth(in.cell.y) * float(atlas.get_height()),
+                             fwidth(in.cell.x) * float(atlas.get_width()))), 0.0);
+    if (light <= 0.0) return float4(0.0);
+
+    uint id = hashInt(uint(int(floor(in.cell.x)) + 1024), u.seed, 21u);
+    int row = int(in.cell.y);
+    float chance = hash01(id, uint(row), 22u);
+    float glow = chance < 0.6 ? 0.3 + 0.4 * chance : 0.0;
+
+    // Now and then a soft pulse runs ahead of the camera, a little ragged at the front.
+    float front = u.fallen * 16.0 + 5.0 * hash01(id, u.seed, 23u);
+    float behind = fmod(front - float(row) + 7000.0, 70.0);
+    glow = max(glow, 0.9 * exp(-0.22 * behind));
+
+    float2 uv = float2(fract(in.cell.x), 1.0 - fract(in.cell.y));
+    return columnCharacter(atlas, u, id, row, uv, lod, glow, 0.0, u.trail, 0.8 * light);
+}
+
+// Surfaces that are never seen, but hide the characters behind them.
+vertex float4 hidingVertex(uint index [[vertex_id]], constant Uniforms &u [[buffer(0)]],
+                           constant packed_float3 *corners [[buffer(1)]]) {
+    return u.camera * float4(u.structure + float3(corners[index]), 1.0);
 }
 
 // Must match SurpriseUniforms in Swift.

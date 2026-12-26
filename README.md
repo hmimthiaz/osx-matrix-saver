@@ -95,7 +95,7 @@ shows each change, and nothing needs compiling again.
 | Camera speed | Average speed of the flight. **Still** stops the forward movement |
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
-| Surprises | How often the extras appear: explosions, typed messages and the time. **Off**, **Sometimes** or **Often** |
+| Surprises | How often the extras appear: explosions, typed messages and the time. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors |
 | Greet me by name | Lets some typed messages use your first name, even while the screen is locked. Off by default |
 
 ## Uninstall
@@ -116,6 +116,7 @@ build folder.
 | `src/MatrixSaverView.swift` | The screensaver view: drawing, timing, and starting and stopping |
 | `src/Shader.swift` | The Metal shader and the data it shares with the view |
 | `src/Flight.swift` | The camera path, explosions and slow motion |
+| `src/Structures.swift` | The corridors: their shapes, walls and floors |
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/Shows.swift` | The typed messages and the clock |
 | `src/SettingsPanel.swift` | The Options panel |
@@ -137,6 +138,9 @@ build folder.
 - Once in a while the rain cuts out and a line from the film types itself. It only uses your first
   name if you turn on **Greet me by name**.
 - Once in a while characters fall into place to show the time, then crumble away.
+- Now and then the rain ahead lines up into a corridor: a bend, a run of hills, a tunnel or a line
+  of doorways. Each one is built around the camera's own path, so the camera always flies through
+  the middle. Some follow a random path that is different every time.
 - The camera speeds up, slows down and leans into gentle turns along a winding path that is
   different on every run. Characters are flat, so every column turns to face it.
 - The shader (`shader` in `Shader.swift`) places every column and works out every pixel
