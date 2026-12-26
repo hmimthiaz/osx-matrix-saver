@@ -43,7 +43,16 @@ struct Structure {
     private let path: CameraPath
     private let start: Double                      // in seconds of normal-speed flight
 
-    enum Kind: CaseIterable { case longBend, sBends, winding, hills, curvedTunnel, curvedGates, wandering, wanderingLevel, street }
+    enum Kind: CaseIterable {
+        case longBend, sBends, winding, hills, curvedTunnel, curvedGates, wandering, wanderingLevel, street
+
+        // Never the same kind twice in a row. Half the time a corridor leads to a street, which
+        // makes about one in three a street.
+        static func random(after last: Kind?) -> Kind? {
+            if last != .street, Bool.random() { return .street }
+            return allCases.filter { $0 != last && $0 != .street }.randomElement()
+        }
+    }
 
     // Chooses the camera's detour first, then builds the structure around it.
     static func make(_ kind: Kind, flown: Double, depth: Double, path: inout CameraPath) -> Structure {

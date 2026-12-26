@@ -22,6 +22,15 @@ struct Settings: Equatable {
             case .often: return 15...35
             }
         }
+
+        // Seconds of open rain after one corridor or street, before the next starts to form.
+        var structureWait: ClosedRange<Double>? {
+            switch self {
+            case .off: return nil
+            case .sometimes: return 90...180
+            case .often: return 30...60
+            }
+        }
     }
 
     static let cellWidthRange = 8.0...32.0

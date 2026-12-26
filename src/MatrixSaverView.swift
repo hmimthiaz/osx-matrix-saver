@@ -13,6 +13,7 @@ final class MatrixSaverView: ScreenSaverView {
             if settings.surprises != oldValue.surprises {
                 nextSurprise = lastTime + 1
                 nextShow = lastRealTime + 10
+                nextStructure = lastTime + 1
             }
             if settings.surprises == .off {
                 surprises = []
@@ -41,7 +42,7 @@ final class MatrixSaverView: ScreenSaverView {
     private var surprises: [Surprise] = []
     private var nextSurprise = Double.random(in: 8...25)
     private var structure: BuiltStructure?
-    private var nextStructure = Double.random(in: 4...8)
+    private var nextStructure = Double.random(in: 5...15)   // soon, so nobody waits minutes for the first
     private var lastStructure: Structure.Kind?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLRenderPipelineState?
@@ -463,12 +464,12 @@ final class MatrixSaverView: ScreenSaverView {
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
             if isPassed || current.depth != depth {
                 structure = nil
-                nextStructure = time + Double.random(in: 10...15)
+                nextStructure = time + Double.random(in: settings.surprises.structureWait ?? 0...0)
             }
         }
         guard settings.surprises != .off, settings.flySpeed > 0, time >= nextStructure, let device = device,
               structure == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, show == nil,
-              let kind = Structure.Kind.allCases.filter({ $0 != lastStructure }).randomElement() else { return }
+              let kind = Structure.Kind.random(after: lastStructure) else { return }
         lastStructure = kind
         structure = BuiltStructure(.make(kind, flown: progress.flown, depth: depth, path: &path), device: device)
     }
