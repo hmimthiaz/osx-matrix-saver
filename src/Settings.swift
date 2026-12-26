@@ -31,6 +31,15 @@ struct Settings: Equatable {
             case .often: return 30...60
             }
         }
+
+        // Seconds between one bullet and the next. They are meant to be rare.
+        var shotWait: ClosedRange<Double>? {
+            switch self {
+            case .off: return nil
+            case .sometimes: return 600...900
+            case .often: return 300...480
+            }
+        }
     }
 
     static let cellWidthRange = 8.0...32.0

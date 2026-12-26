@@ -13,6 +13,7 @@ final class MatrixSaverView: ScreenSaverView {
             if settings.surprises != oldValue.surprises {
                 nextSurprise = lastTime + 1
                 nextShow = lastRealTime + 10
+                nextShot = lastRealTime + 20
                 nextStructure = lastTime + 1
             }
             if settings.surprises == .off {
@@ -21,6 +22,7 @@ final class MatrixSaverView: ScreenSaverView {
                 bulletTime = nil
                 takeover = nil
                 structure = nil
+                sight = nil
             }
         }
     }
@@ -30,6 +32,8 @@ final class MatrixSaverView: ScreenSaverView {
     private var bulletTime: BulletTime?
     private var camera: CameraView?
     private var takeover: Takeover?
+    private var sight: Shot.Sight?   // a bullet crossing the view
+    private var nextShot = Double.random(in: 120...300)   // sooner than later ones, as many runs are short
     private var show: (begun: Double, act: Show)?
     private var nextShow = Double.random(in: 15...35)
     private var settingsWindow: NSWindow?
@@ -48,6 +52,8 @@ final class MatrixSaverView: ScreenSaverView {
     private var pipeline: MTLRenderPipelineState?
     private var surprisePipeline: MTLRenderPipelineState?
     private var screenPipeline: MTLRenderPipelineState?
+    private var debrisPipeline: MTLRenderPipelineState?
+    private var bulletPipeline: MTLRenderPipelineState?
     private var structurePipeline: MTLRenderPipelineState?
     private var floorPipeline: MTLRenderPipelineState?
     private var hidingPipeline: MTLRenderPipelineState?
@@ -63,6 +69,7 @@ final class MatrixSaverView: ScreenSaverView {
     private var hasBeenSeen = false
     private var unseenFrames = 0   // drawn in a row without reaching the screen
     private var isSettingsPreview = false
+    private static let viewSlope: Float = 0.577   // half the screen height per unit of distance: 60 degrees
     private static let views = NSHashTable<MatrixSaverView>.weakObjects()
 
     override init?(frame: NSRect, isPreview: Bool) {
@@ -159,6 +166,8 @@ final class MatrixSaverView: ScreenSaverView {
             pipeline = try makePipeline(device, library, vertex: "rainVertex", fragment: "rainFragment")
             screenPipeline = try makePipeline(device, library, vertex: "screenVertex", fragment: "screenFragment")
             surprisePipeline = try makePipeline(device, library, vertex: "surpriseVertex", fragment: "surpriseFragment")
+            debrisPipeline = try makePipeline(device, library, vertex: "debrisVertex", fragment: "surpriseFragment")
+            bulletPipeline = try makePipeline(device, library, vertex: "bulletVertex", fragment: "surpriseFragment")
             structurePipeline = try makePipeline(device, library, vertex: "structureVertex", fragment: "structureFragment")
             floorPipeline = try makePipeline(device, library, vertex: "floorVertex", fragment: "floorFragment")
             hidingPipeline = try makePipeline(device, library, vertex: "hidingVertex", fragment: nil)
@@ -310,6 +319,7 @@ final class MatrixSaverView: ScreenSaverView {
         }
 
         var uniforms = makeUniforms(size: size, scale: scale, moment: moment)
+        var shotUniforms = makeShotUniforms(depth: uniforms.depth)
 
         guard let drawable = metalLayer.nextDrawable() else { return }
         let pass = MTLRenderPassDescriptor()
@@ -326,6 +336,8 @@ final class MatrixSaverView: ScreenSaverView {
               let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+        encoder.setVertexBytes(&shotUniforms, length: MemoryLayout<ShotUniforms>.stride, index: 2)
+        encoder.setFragmentBytes(&shotUniforms, length: MemoryLayout<ShotUniforms>.stride, index: 2)
         encoder.setFragmentTexture(atlas, index: 0)
         if uniforms.fade > 0 {   // nothing in the rain can be seen behind a typed message
             if let built = structure, let hidingPipeline = hidingPipeline, let hidesOthers = hidesOthers {
@@ -355,6 +367,16 @@ final class MatrixSaverView: ScreenSaverView {
                 encoder.setVertexBuffer(floor, offset: 0, index: 1)
                 encoder.drawPrimitives(
                     type: .triangleStrip, vertexStart: 0, vertexCount: floor.length / MemoryLayout<FloorCorner>.stride)
+            }
+
+            if sight != nil, let debrisPipeline = debrisPipeline, let bulletPipeline = bulletPipeline {
+                encoder.setRenderPipelineState(debrisPipeline)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                    instanceCount: Int(uniforms.columns) * Shot.rowsPerColumn)
+                encoder.setRenderPipelineState(bulletPipeline)
+                encoder.drawPrimitives(
+                    type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: Shot.bulletCharacters)
             }
 
             encoder.setRenderPipelineState(surprisePipeline)
@@ -397,7 +419,7 @@ final class MatrixSaverView: ScreenSaverView {
 
         // Smaller characters in the little System Settings preview.
         let cellWidth = Float(settings.cellWidth * (isSmall ? 0.43 : 1) * Double(scale))
-        let viewSlope: Float = 0.577   // half the screen height per unit of distance: 60 degrees
+        let viewSlope = Self.viewSlope
         let focal = height / 2 / viewSlope
         let normalDistance = focal / cellWidth   // where characters appear at their set size
         let depth = normalDistance * 3
@@ -412,18 +434,21 @@ final class MatrixSaverView: ScreenSaverView {
         let now = lastRealTime + elapsed
         let time = lastTime + elapsed * (bulletTime?.clockRate(at: now) ?? 1)
             * (show.map { $0.act.clockRate(at: now - $0.begun) } ?? 1)
+            * (sight.map { $0.shot.clockRate(at: now - $0.begun) } ?? 1)
         lastRealTime = now
         lastTime = time
 
         updateShow(now: now)
         progress.advance(to: time, along: path, settings: settings, isSteady: isNearStructure)
         updateStructure(time: time, depth: Double(depth))
+        updateShot(now: now)
         updateSurprises(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
 
         // At normal speed, crossing the full depth takes 25 seconds.
         let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
         let camera = CameraView(pose: pose, flown: progress.flown, bulletTime: bulletTime, now: now)
         self.camera = camera
+        sight?.follow(camera, fallen: progress.fallen, rainSpeed: settings.rainSpeed, now: now)
         let lap = camera.forward.rounded(.down)
 
         return Uniforms(
@@ -467,8 +492,8 @@ final class MatrixSaverView: ScreenSaverView {
                 nextStructure = time + Double.random(in: settings.surprises.structureWait ?? 0...0)
             }
         }
-        guard settings.surprises != .off, settings.flySpeed > 0, time >= nextStructure, let device = device,
-              structure == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, show == nil,
+        guard settings.surprises != .off, settings.flySpeed > 0, time >= nextStructure, !isShotDue, let device = device,
+              structure == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, sight == nil, show == nil,
               let kind = Structure.Kind.random(after: lastStructure) else { return }
         lastStructure = kind
         structure = BuiltStructure(.make(kind, flown: progress.flown, depth: depth, path: &path), device: device)
@@ -477,7 +502,7 @@ final class MatrixSaverView: ScreenSaverView {
     // Now and then the rain gives way to a typed message or the time.
     private func updateShow(now: Double) {
         if let current = show, now - current.begun > current.act.length { show = nil }
-        guard let wait = settings.surprises.showWait, now >= nextShow, show == nil, bulletTime == nil, structure == nil else { return }
+        guard let wait = settings.surprises.showWait, now >= nextShow, !isShotDue, show == nil, bulletTime == nil, sight == nil, structure == nil else { return }
         let act: Show = Bool.random() ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
         show = (now, act)
         nextShow = now + act.length + Double.random(in: wait)
@@ -492,7 +517,7 @@ final class MatrixSaverView: ScreenSaverView {
             explode(surprises[i], time: time, now: now)
         }
 
-        guard let wait = settings.surprises.wait, time >= nextSurprise, structure == nil else { return }
+        guard let wait = settings.surprises.wait, time >= nextSurprise, !isShotDue, structure == nil, sight == nil else { return }
         nextSurprise = time + Double.random(in: wait)
 
         let isDuel = Int.random(in: 0..<6) == 0
@@ -522,6 +547,47 @@ final class MatrixSaverView: ScreenSaverView {
             bulletTime = BulletTime(begun: now, forward: it.forward, sideways: it.sideways,
                                     direction: pose.yaw > 0 ? -1 : 1)
         }
+    }
+
+    private func makeShotUniforms(depth: Float) -> ShotUniforms {
+        guard let sight = sight, let camera = camera else { return ShotUniforms() }
+        return sight.uniforms(from: camera, viewSlope: Double(Self.viewSlope), depth: depth,
+                              rainSpeed: settings.rainSpeed, now: lastRealTime)
+    }
+
+    private func updateShot(now: Double) {
+        if let current = sight, now - current.begun > current.shot.length { sight = nil }
+        if isShotDue { fireShot() }
+    }
+
+    // Nothing else starts once a bullet is due, so that every screen soon clears for it.
+    private var isShotDue: Bool { settings.surprises != .off && lastRealTime >= nextShot }
+
+    // Fires one bullet across every screen that stands beside this one. Waits if any of them is
+    // busy, as a bullet that vanished between screens would look wrong.
+    private func fireShot() {
+        let row = [self] + Self.views.allObjects.filter { $0 !== self && $0.isBeside(self) }
+        guard let wait = settings.surprises.shotWait, row.allSatisfy(\.isOpenRain) else { return }
+        let frames = row.count > 1 ? row.compactMap { $0.window?.frame } : [bounds]
+        let shot = Shot(across: frames, viewSlope: Double(Self.viewSlope)), pause = Double.random(in: wait)
+        for (view, frame) in zip(row, frames) {
+            // Each view keeps its own time, last updated at its own latest frame.
+            view.sight = Shot.Sight(shot, begun: view.lastRealTime + lastMoment - view.lastMoment, frame: frame)
+            view.nextShot = view.lastRealTime + pause
+        }
+    }
+
+    private var isOpenRain: Bool {
+        surprises.isEmpty && bulletTime == nil && takeover == nil && show == nil && structure == nil && sight == nil
+            && settings.surprises != .off
+    }
+
+    private func isBeside(_ other: MatrixSaverView) -> Bool {
+        guard !isSmall, !other.isSmall, !isSettingsPreview, !other.isSettingsPreview,
+              let mine = window?.frame, let theirs = other.window?.frame,
+              abs(lastDrawn - other.lastDrawn) < 0.25 else { return false }
+        let shared = min(mine.maxY, theirs.maxY) - max(mine.minY, theirs.minY)
+        return (mine.minX >= theirs.maxX || mine.maxX <= theirs.minX) && shared > min(mine.height, theirs.height) / 2
     }
 
     private func makeSurpriseUniforms(_ it: Surprise, camera: CameraView, depth: Float) -> SurpriseUniforms {

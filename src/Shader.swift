@@ -98,6 +98,7 @@ struct ColumnVertex {
     int2 front [[flat]];        // for each of the two drops: its leading row,
     int2 cycle [[flat]];        // rows between repeats,
     float2 trail [[flat]];      // and trail length
+    float2 across [[flat]];     // its place as the bullet sees it
 };
 
 static uint hashInt(uint a, uint b, uint c) {
@@ -132,10 +133,15 @@ static bool isCleared(float2 place, constant Uniforms &u, constant float *centre
     return abs(place.x - centre) < u.clearWidth;
 }
 
-// Each instance is one column. Once the camera passes it, it returns in the distance
-// with a new id, so it has a new position and new characters.
-vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
-                               constant Uniforms &u [[buffer(0)]], constant float *centres [[buffer(1)]]) {
+struct Column {
+    bool exists;
+    uint id;
+    float2 place;   // across and ahead, from the camera
+};
+
+// Once the camera passes a column, it returns in the distance with a new id, so it has a new
+// position and new characters.
+static Column findColumn(uint index, constant Uniforms &u) {
     float along = (float(index) + hash01(index, u.seed, 1u)) / float(u.columns) - u.travel;
     uint lap = u.lap;
     if (along < 0.0) {
@@ -143,25 +149,135 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
         lap += 1u;
     }
     uint id = hashInt(index, lap, u.seed);
-
-    ColumnVertex out = {};
-    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the column is needed
-    out.cycle = int2(1);
     float place = float(int(lap)) + (float(index) + 0.5) / float(u.columns);
-    if (hash01(id, u.seed, 6u) >= rainDensity(place, u.seed)) return out;
+    bool exists = hash01(id, u.seed, 6u) < rainDensity(place, u.seed);
 
     // Golden ratio steps spread the columns evenly; the hash hides the pattern. The steps use
     // whole numbers that wrap at 2^32, as large fractions round badly and make columns shake.
     float across = fract(float(index * 0x9E3779B9u) / 4294967296.0 + 0.05 * hash01(id, u.seed, 2u) + hash01(lap, u.seed, 3u));
-    float side = float(corner & 1u);
-    float end = float(corner >> 1u) * 2.0 - 1.0;
     float ahead = along * u.depth;
     float centre = ahead * u.facing.x / u.facing.y;   // the middle of the view at this depth
 
     // The columns repeat sideways, and always wrap round outside the view.
     across = fract(across - (u.sideways + centre) / (2.0 * u.halfWidth));
-    float3 world = float3((across * 2.0 - 1.0) * u.halfWidth + centre, end * u.halfHeight, ahead);
-    if (isCleared(world.xz, u, centres)) return out;
+    return { exists, id, float2((across * 2.0 - 1.0) * u.halfWidth + centre, ahead) };
+}
+
+// The two drops that run down a column: for each its leading row, rows between repeats, and
+// trail length.
+struct Drops {
+    int2 front;
+    int2 cycle;
+    float2 trail;
+};
+
+static Drops findDrops(uint id, float fallen, uint seed) {
+    Drops drops;
+    for (uint i = 0; i < 2; i++) {
+        uint k = seed + i * 101u;
+        float speed = mix(5.0, 17.0, hash01(id, k, 1u));
+        drops.trail[i] = mix(10.0, 34.0, hash01(id, k, 2u));
+        drops.cycle[i] = int(mix(60.0, 120.0, hash01(id, k, 3u)));
+        drops.front[i] = int(fallen * speed + hash01(id, k, 4u) * float(drops.cycle[i]));
+    }
+    return drops;
+}
+
+// How bright a row is (x), and whether it leads a drop (y).
+static float2 rowGlow(int row, Drops drops) {
+    float2 glow = 0.0;
+    for (uint i = 0; i < 2; i++) {
+        int cycle = drops.cycle[i];
+        int behind = (drops.front[i] - row) % cycle;
+        float d = float(behind < 0 ? behind + cycle : behind);
+        if (d < drops.trail[i]) {
+            glow.x = max(glow.x, pow(1.0 - d / drops.trail[i], 1.4));
+            if (d < 0.5) glow.y = 1.0;
+        }
+    }
+    return glow;
+}
+
+// A bullet crossing the view. Must match ShotUniforms in Swift, which explains the parts.
+struct Shot {
+    float2 origin;
+    float2 facing;
+    float start;
+    float speed;
+    float height;
+    float tilt;
+    float away;
+    float size;
+    float gap;
+    float force;
+    float release;
+    float age;
+    float fallen;
+    float fallRate;
+    uint seed;
+};
+
+constant uint kShotRows = 44u;
+
+// A place as seen from where the bullet's line was fixed: the slope across, and how far ahead.
+static float2 shotView(float2 place, constant Shot &shot) {
+    float2 from = place - shot.origin;
+    float ahead = dot(from, shot.facing);
+    return float2((from.x * shot.facing.y - from.y * shot.facing.x) / max(ahead, 0.01), ahead);
+}
+
+struct Hit {
+    float age;     // the shot's age when it reached this character, or -1 if it never does
+    float above;   // how far above the bullet's line it is, as a slope
+};
+
+static Hit findHit(float2 view, float y, uint id, int row, constant Shot &shot) {
+    Hit hit = { -1.0, 0.0 };
+    if (view.y < 1.0) return hit;
+    // The nearest point of the line, which is not straight below when the bullet flies at an angle.
+    float up = y / view.y - shot.height - shot.tilt * view.x;
+    float stretch = 1.0 + shot.tilt * shot.tilt;
+    float nearest = view.x + up * shot.tilt / stretch;
+    hit.above = up / sqrt(stretch);
+    // A ragged edge, and never more rows than there is debris for.
+    float gap = shot.gap * (0.45 + 0.55 * hash01(id, uint(row) / 2u, shot.seed));
+    gap = min(gap, 0.45 * float(kShotRows) * RAIN_CELL_ASPECT / (view.y * sqrt(stretch)));
+    // The characters furthest from the line go last, so the gap opens in a cone.
+    if (abs(hit.above) < gap) hit.age = (nearest - shot.start) / shot.speed + 1.6 * abs(hit.above);
+    return hit;
+}
+
+// The way the bullet flies, across and up.
+static float2 shotDirection(constant Shot &shot) {
+    return normalize(float2(1.0, shot.tilt)) * sign(shot.speed);
+}
+
+// Afterwards new rain falls into the gap from its top edge.
+static bool isRefilled(Hit hit, uint id, constant Shot &shot) {
+    return shot.gap - hit.above < 0.13 * (shot.age - shot.release - 0.6 - 0.8 * hash01(id, shot.seed, 3u));
+}
+
+// Debris drifts while time is slow, then speeds up with everything else.
+static float debrisClock(float age, constant Shot &shot) {
+    float late = max(age - shot.release, 0.0);
+    return 0.32 * age + 0.68 * (late < 1.0 ? 0.5 * late * late : late - 0.5);
+}
+
+// Each instance is one column.
+vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                               constant Uniforms &u [[buffer(0)]], constant float *centres [[buffer(1)]],
+                               constant Shot &shot [[buffer(2)]]) {
+    ColumnVertex out = {};
+    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the column is needed
+    out.cycle = int2(1);
+    Column column = findColumn(index, u);
+    if (!column.exists || isCleared(column.place, u, centres)) return out;
+    uint id = column.id;
+    float along = column.place.y / u.depth;
+    float side = float(corner & 1u);
+    float end = float(corner >> 1u) * 2.0 - 1.0;
+    float3 world = float3(column.place.x, end * u.halfHeight, column.place.y);
+    out.across = shotView(column.place, shot);
 
     // Characters are flat, so every column turns to face the camera.
     world.xz += (side - 0.5) * float2(u.facing.y, -u.facing.x);
@@ -179,13 +295,10 @@ vertex ColumnVertex rainVertex(uint corner [[vertex_id]], uint index [[instance_
     out.light = min((agent ? 2.2 : 1.5) * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
     out.id = id;
 
-    for (uint i = 0; i < 2; i++) {
-        uint k = u.seed + i * 101u;
-        float speed = mix(5.0, 17.0, hash01(id, k, 1u));
-        out.trail[i] = mix(10.0, 34.0, hash01(id, k, 2u));
-        out.cycle[i] = int(mix(60.0, 120.0, hash01(id, k, 3u)));
-        out.front[i] = int(u.fallen * speed + hash01(id, k, 4u) * float(out.cycle[i]));
-    }
+    Drops drops = findDrops(id, u.fallen, u.seed);
+    out.front = drops.front;
+    out.cycle = drops.cycle;
+    out.trail = drops.trail;
     return out;
 }
 
@@ -211,27 +324,22 @@ static float4 columnCharacter(texture2d_array<float> atlas, constant Uniforms &u
 }
 
 fragment float4 rainFragment(ColumnVertex in [[stage_in]],
-                             constant Uniforms &u [[buffer(0)]],
+                             constant Uniforms &u [[buffer(0)]], constant Shot &shot [[buffer(2)]],
                              texture2d_array<float> atlas [[texture(0)]]) {
     float lod = max(log2(fwidth(in.cell.y) * float(atlas.get_height())), 0.0);
     int row = int(in.cell.y);
     float2 uv = float2(1.0 - in.cell.x, fract(in.cell.y));   // mirrored characters
 
-    float glow = 0.0;
-    float head = 0.0;
-    for (uint i = 0; i < 2; i++) {
-        float len = in.trail[i];
-        int cycle = in.cycle[i];
-        int behind = (in.front[i] - row) % cycle;
-        float d = float(behind < 0 ? behind + cycle : behind);
-        if (d < len) {
-            glow = max(glow, pow(1.0 - d / len, 1.4));
-            if (d < 0.5) head = 1.0;
-        }
+    if (shot.age >= 0.0) {
+        float y = (2047.5 - float(row)) * RAIN_CELL_ASPECT + u.structure.y;
+        Hit hit = findHit(in.across, y, in.id, row, shot);
+        if (hit.age >= 0.0 && shot.age > hit.age && !isRefilled(hit, in.id, shot)) return float4(0.0);
     }
-    if (glow <= 0.0) return float4(0.0);
 
-    return columnCharacter(atlas, u, in.id, row, uv, lod, glow, head, in.colour, in.light);
+    float2 glow = rowGlow(row, { in.front, in.cycle, in.trail });
+    if (glow.x <= 0.0) return float4(0.0);
+
+    return columnCharacter(atlas, u, in.id, row, uv, lod, glow.x, glow.y, in.colour, in.light);
 }
 
 // Must match StructureColumn in Swift.
@@ -460,6 +568,99 @@ fragment float4 surpriseFragment(SurpriseVertex in [[stage_in]],
     constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float ink = atlas.sample(smp, in.uv, in.glyph).r;
     return float4(in.colour * ink, 1.0);
+}
+
+// Each instance is one character that the bullet knocks out of the rain.
+vertex SurpriseVertex debrisVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                                   constant Uniforms &u [[buffer(0)]], constant Shot &shot [[buffer(2)]]) {
+    SurpriseVertex out = {};
+    out.position = float4(2.0, 2.0, 2.0, 1.0);   // off screen unless the character is needed
+    Column column = findColumn(index / kShotRows, u);
+    if (!column.exists) return out;
+    float2 view = shotView(column.place, shot);
+    if (view.y < 1.0) return out;
+
+    float line = (shot.height + shot.tilt * view.x) * view.y;
+    int row = int(2048.0 - (line - u.structure.y) / RAIN_CELL_ASPECT) + int(index % kShotRows) - int(kShotRows / 2u);
+    float y = (2047.5 - float(row)) * RAIN_CELL_ASPECT + u.structure.y;
+    Hit hit = findHit(view, y, column.id, row, shot);
+    if (hit.age < 0.0 || shot.age <= hit.age) return out;
+    float2 glow = rowGlow(row, findDrops(column.id, shot.fallen + shot.fallRate * hit.age, u.seed));
+    if (glow.x <= 0.0) return out;
+
+    float gone = debrisClock(shot.age, shot) - debrisClock(hit.age, shot);
+    float chance = hash01(column.id, uint(row), shot.seed + 1u);
+    float fade = 1.0 - smoothstep(0.9, 1.8 + chance, gone);
+    if (fade <= 0.0) return out;
+
+    // Thrown along with the bullet and away from its line, hardest close to it.
+    float3 jitter = float3(chance, hash01(column.id, uint(row), shot.seed + 2u), hash01(column.id, uint(row), shot.seed + 3u)) - 0.5;
+    float close = 1.0 - abs(hit.above) / shot.gap;
+    float3 thrown = float3(0.10 + 0.45 * close * (0.6 + jitter.x),
+                           sign(hit.above) * (0.06 + 0.16 * close) + 0.22 * jitter.y, 0.35 * jitter.z);
+    float2 direction = shotDirection(shot), upwards = normalize(float2(-shot.tilt, 1.0));
+    thrown.xy = thrown.x * direction + thrown.y * upwards;
+    thrown *= shot.force * view.y * (1.0 - exp(-1.7 * gone));
+    thrown.y -= 0.09 * view.y * gone * gone;
+    float3 centre = float3(column.place.x, y, column.place.y);
+    centre.xz += thrown.x * float2(shot.facing.y, -shot.facing.x) + thrown.z * shot.facing;
+    centre.y += thrown.y;
+    float along = centre.z / u.depth;
+    if (along <= 0.0 || along >= 1.0) return out;
+
+    float2 side = float2(float(corner & 1u), float(corner >> 1u));
+    float spin = gone * jitter.y * 14.0 * shot.force;
+    float2 q = (side - 0.5) * float2(1.0, RAIN_CELL_ASPECT);
+    q = float2(q.x * cos(spin) - q.y * sin(spin), q.x * sin(spin) + q.y * cos(spin));
+    centre += float3(u.facing.y, 0.0, -u.facing.x) * q.x + float3(0.0, 1.0, 0.0) * q.y;
+    out.position = u.camera * float4(centre, 1.0);
+    out.uv = float2(1.0 - side.x, 1.0 - side.y);
+
+    float flash = shot.force * exp(-11.0 * gone);
+    float light = (max(1.5 * glow.x, 0.5) + flash) * fade * u.fade;
+    light *= min(1.5 * pow(1.0 - along, 1.3), 1.0) * smoothstep(0.03, 0.10, along);
+    float3 colour = hash01(column.id, u.seed, 8u) < kAgentShare ? kAgentColour : u.trail;
+    out.colour = mix(colour, 0.85 + 0.15 * colour, min(max(flash, glow.y), 1.0)) * light;
+    out.glyph = hashInt(column.id + uint(row), uint(gone * 5.0 + chance * 9.0), u.seed) % u.glyphs;
+    return out;
+}
+
+constant uint kBulletLength = 16u;   // characters along the bullet
+constant uint kBulletRound = 14u;    // and round it
+
+// Each instance is one character on the surface of the bullet.
+vertex SurpriseVertex bulletVertex(uint corner [[vertex_id]], uint index [[instance_id]],
+                                   constant Uniforms &u [[buffer(0)]], constant Shot &shot [[buffer(2)]]) {
+    SurpriseVertex out = {};
+    out.position = float4(2.0, 2.0, 2.0, 1.0);
+    float length = shot.size * shot.away;
+    float size = length / float(kBulletLength);
+    float place = (float(index % kBulletLength) + 0.5) / float(kBulletLength);   // 0 at the tail, 1 at the tip
+    float taper = saturate((place - 0.5) / 0.5);
+    float width = sqrt(1.0 - taper * taper);
+    float radius = 0.16 * length * width;
+    float angle = 6.2832 * (float(index / kBulletLength) + 0.5 * float(index % 2u)) / float(kBulletRound) + shot.age * 2.2;
+    float facing = -cos(angle);   // 1 towards the camera
+    if (facing <= 0.0) return out;
+
+    float tip = shot.start + shot.speed * shot.age;
+    float2 across = float2(tip, shot.height + shot.tilt * tip) * shot.away;
+    across -= shotDirection(shot) * (1.0 - place) * length;
+    across += normalize(float2(-shot.tilt, 1.0)) * sin(angle) * radius;
+    float2 side = float2(float(corner & 1u), float(corner >> 1u));
+    across += (side - 0.5) * float2(1.0, RAIN_CELL_ASPECT) * size * 1.15 * max(width, 0.45);
+    float ahead = shot.away + cos(angle) * radius;
+    float2 ground = shot.origin + across.x * float2(shot.facing.y, -shot.facing.x) + ahead * shot.facing;
+    out.position = u.camera * float4(ground.x, across.y, ground.y, 1.0);
+    out.uv = float2(1.0 - side.x, 1.0 - side.y);
+
+    // Lit from above, with a white-hot tip and a bright band where the case would end.
+    float lit = 0.35 + 0.65 * saturate(0.5 * facing + 0.7 * sin(angle));
+    bool band = index % kBulletLength == 3u;
+    float hot = max(smoothstep(0.75, 1.0, place), band ? 0.7 : 0.0);
+    out.colour = mix(kAgentColour, float3(1.0, 0.97, 0.88), hot) * max(lit, hot) * 1.3 * u.fade;
+    out.glyph = hashInt(index, uint(shot.age * 3.0 + hash01(index, shot.seed, 5u) * 9.0), shot.seed) % u.glyphs;
+    return out;
 }
 
 // Must match ScreenCharacter in Swift.

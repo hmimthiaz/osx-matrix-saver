@@ -95,7 +95,7 @@ shows each change, and nothing needs compiling again.
 | Camera speed | Average speed of the flight. **Still** stops the forward movement |
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
-| Surprises | How often the extras appear: explosions, typed messages and the time. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
+| Surprises | How often the extras appear: explosions, typed messages, the time and the rare bullet. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
 | Greet me by name | Lets some typed messages use your first name, even while the screen is locked. Off by default |
 
 ## Uninstall
@@ -116,6 +116,7 @@ build folder.
 | `src/MatrixSaverView.swift` | The screensaver view: drawing, timing, and starting and stopping |
 | `src/Shader.swift` | The Metal shader and the data it shares with the view |
 | `src/Flight.swift` | The camera path, explosions and slow motion |
+| `src/Shot.swift` | The bullet: its line across the screens, its speed and its timing |
 | `src/Structures.swift` | The corridors and city streets: their paths, walls, buildings and floors |
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/Shows.swift` | The typed messages and the clock |
@@ -134,7 +135,10 @@ build folder.
 - Now and then a surprise appears ahead, turns and explodes: a box in the rain colour for Neo, a
   golden ball for Agent Smith, or sometimes both at once.
 - When Smith explodes, the columns around him turn gold for a few seconds.
-- Some explosions trigger bullet time: everything almost stops while the camera swings around it.
+- Some explosions trigger slow motion: everything almost stops while the camera swings around them.
+- Every 10 minutes or so, time almost stops and a bullet crosses the screen, shattering the rain in
+  its way. Its side, angle and speed are random, and faster ones hit harder. When screens stand side
+  by side, one bullet crosses them all.
 - Once in a while the rain cuts out and a line from the film types itself. It only uses your first
   name if you turn on **Greet me by name**.
 - Once in a while characters fall into place to show the time, then crumble away.
