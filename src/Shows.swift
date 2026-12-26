@@ -101,9 +101,27 @@ struct Message: Show {
     }
 }
 
-// Characters fall out of the rain, lock together into the time, then crumble away.
+// Characters fall out of the rain, lock together into the time, then crumble away. Or they wait
+// for a bullet to knock them to pieces.
 final class ClockFace: Show {
-    let length = 8.0
+    // A bullet on its way: when it was fired, as an age of this clock, and the screen it crosses.
+    struct Hit {
+        let shot: Shot
+        let fired: Double
+        let frame: CGRect
+    }
+
+    private let waits: Bool
+    var hit: Hit?
+
+    init(waits: Bool = false) { self.waits = waits }
+
+    // When it starts to go. The rain is back soon after.
+    private var leaves: Double {
+        guard waits else { return 6.2 }
+        return hit.map { $0.fired + $0.shot.release } ?? .infinity
+    }
+    var length: Double { leaves + (waits ? 2.8 : 1.8) }
     private static let rows = 18
     private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -119,7 +137,7 @@ final class ClockFace: Show {
     private var cells: [(column: Int, row: Int)] = []
 
     func rainLevel(at age: Double) -> Double {
-        1 - 0.8 * (smooth(age, from: 0, to: 0.8) - smooth(age, from: length - 1.8, to: length))
+        1 - 0.8 * (smooth(age, from: 0, to: 0.8) - (leaves < .infinity ? smooth(age, from: leaves, to: leaves + 1.8) : 0))
     }
 
     func clockRate(at age: Double) -> Double { 1 }
@@ -141,17 +159,40 @@ final class ClockFace: Show {
             // Lower rows land first, so the digits fill up from the bottom.
             let landing = 0.8 + 0.8 * chance(key, 1) + 0.04 * Double(Self.rows - cell.row)
             let fallen = min(max((age - landing + 0.7) / 0.7, 0), 1)
-            let leaving = max(age - (length - 2.2 + chance(key, 2)), 0)
+            let leaving = waits ? 0 : max(age - (leaves - 0.4 + chance(key, 2)), 0)
             let y = target + (1.2 - target) * (1 - fallen) - 1.8 * leaving * leaving
             guard fallen > 0, y > -1.2 else { return nil }
 
             let flash = fallen < 1 ? 0.8 : exp(-3 * (age - landing))
             let tick = Int(age * (0.4 + 2 * chance(key, 3)) + 9 * chance(key, 4))
+            let debris = hit.flatMap { self.debris(from: SIMD2(x, y), key: key, at: age, hit: $0) }
             return ScreenCharacter(
-                centre: SIMD2(Float(x), Float(y)), size: size,
+                centre: SIMD2(Float(x), Float(y)) + (debris?.moved ?? .zero), size: size,
                 glyph: UInt32(chance(key, 5 + tick) * Double(Glyphs.rain.count)),
-                light: Float(max(1 - leaving, 0)), white: Float(max(flash, 0.12)), mirrored: 1)
+                light: debris?.light ?? Float(max(1 - leaving, 0)),
+                white: Float(max(flash, 0.12, debris?.flash ?? 0)), mirrored: 1, angle: debris?.angle ?? 0)
         }
+    }
+
+    // Where the bullet has thrown a character, or nil if it has not been reached yet. The bullet
+    // punches through its line, and the shock then shakes the rest loose.
+    private func debris(from place: SIMD2<Double>, key: Int, at age: Double, hit: Hit) -> (moved: SIMD2<Float>, light: Float, flash: Double, angle: Float)? {
+        let shot = hit.shot, half = SIMD2(Double(hit.frame.width), Double(hit.frame.height)) / 2
+        let point = SIMD2(Double(hit.frame.midX), Double(hit.frame.midY)) + place * half
+        let passed = shot.passes(point), now = age - hit.fired
+        let struck = passed.age + 1.1 * abs(passed.above) * (0.8 + 0.4 * chance(key, 100))
+        guard now > struck else { return nil }
+
+        let gone = shot.debrisClock(at: now) - shot.debrisClock(at: struck)
+        let close = exp(-pow(passed.above / 0.12, 2))
+        let along = shot.direction, up = SIMD2(-along.y, along.x) * (along.x > 0 ? 1 : -1)
+        let forwards = 0.05 + (0.12 + 0.5 * chance(key, 101)) * (0.25 + 0.75 * close)
+        let sideways = (passed.above > 0 ? 1 : -1) * (0.04 + 0.2 * close * chance(key, 102)) + 0.16 * (chance(key, 103) - 0.5)
+        var moved = (along * forwards + up * sideways) * shot.force * (1 - exp(-1.7 * gone))
+        moved.y -= 0.22 * gone * gone
+        let fade = 1 - smooth(gone, from: 0.9, to: 1.8 + chance(key, 104))
+        return (SIMD2<Float>(moved * shot.scale / half), Float(fade), exp(-9 * gone),
+                Float(gone * (chance(key, 105) - 0.5) * 12 * shot.force))
     }
 
     // Draws the time at one pixel per character and keeps the pixels that are lit.

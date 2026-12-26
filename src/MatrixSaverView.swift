@@ -23,6 +23,7 @@ final class MatrixSaverView: ScreenSaverView {
                 takeover = nil
                 structure = nil
                 sight = nil
+                targetAppeared = nil
             }
         }
     }
@@ -33,6 +34,8 @@ final class MatrixSaverView: ScreenSaverView {
     private var camera: CameraView?
     private var takeover: Takeover?
     private var sight: Shot.Sight?   // a bullet crossing the view
+    private var targetAppeared: Double?   // when something appeared for the next bullet to hit
+    private static let targetTime = 2.6   // how long before the bullet it appears
     private var nextShot = Double.random(in: 120...300)   // sooner than later ones, as many runs are short
     private var show: (begun: Double, act: Show)?
     private var nextShow = Double.random(in: 15...35)
@@ -441,7 +444,7 @@ final class MatrixSaverView: ScreenSaverView {
         updateShow(now: now)
         progress.advance(to: time, along: path, settings: settings, isSteady: isNearStructure)
         updateStructure(time: time, depth: Double(depth))
-        updateShot(now: now)
+        updateShot(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
         updateSurprises(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
 
         // At normal speed, crossing the full depth takes 25 seconds.
@@ -509,7 +512,7 @@ final class MatrixSaverView: ScreenSaverView {
     }
 
     private func updateSurprises(time: Double, now: Double, reach: SIMD2<Double>) {
-        surprises.removeAll { $0.isFinished(at: time) }
+        surprises.removeAll { $0.isFinished(at: time, shotAge: shotAge) }
         if let current = bulletTime, now - current.begun > BulletTime.length { bulletTime = nil }
         if let current = takeover, time - current.born > Takeover.length { takeover = nil }
         for i in surprises.indices where !surprises[i].hasExploded && time - surprises[i].born >= surprises[i].fuse {
@@ -555,19 +558,66 @@ final class MatrixSaverView: ScreenSaverView {
                               rainSpeed: settings.rainSpeed, now: lastRealTime)
     }
 
-    private func updateShot(now: Double) {
+    private func updateShot(time: Double, now: Double, reach: SIMD2<Double>) {
         if let current = sight, now - current.begun > current.shot.length { sight = nil }
-        if isShotDue { fireShot() }
+        if isShotDue { fireShot(reach: reach) }
+
+        if let sight = sight, let show = show, let clock = show.act as? ClockFace, clock.hit == nil, now - sight.begun >= Shot.aims {
+            var aimed = sight.shot
+            let middle = SIMD2(Double(sight.frame.midX), Double(sight.frame.midY))
+            aimed.aim(at: middle + SIMD2(Double(sight.frame.width) * Double.random(in: -0.15...0.15),
+                                         Double(sight.frame.height) * Double.random(in: -0.06...0.06)),
+                      away: aimed.away, isGold: true)
+            share(aimed)
+            clock.hit = ClockFace.Hit(shot: aimed, fired: sight.begun - show.begun, frame: sight.frame)
+        }
+
+        // A bullet meant for a box or a ball on this screen.
+        guard let shot = sight?.shot, let age = shotAge, let camera = camera, let frame = sight?.frame,
+              let target = surprises.firstIndex(where: { !$0.hasExploded }) else { return }
+        if let strikes = shot.strikes {
+            guard age >= strikes else { return }
+            surprises[target].strike(by: shot, at: time, facing: Double(camera.yaw))
+            explode(surprises[target], time: time, now: now)
+        } else if age >= Shot.aims {
+            let it = surprises[target]
+            let place = camera.place(of: SIMD3(it.sideways, it.height, it.forward))
+            let points = Double(frame.height) / 2 / Double(Self.viewSlope)
+            var aimed = shot
+            aimed.aim(at: SIMD2(Double(frame.midX), Double(frame.midY)) + SIMD2(place.x, place.y) / place.z * points, away: place.z,
+                      isGold: it.kind == .neo)   // so it stands out from what it hits
+            share(aimed)
+        }
     }
+
+    // Gives every screen that a bullet crosses its new line.
+    private func share(_ aimed: Shot) {
+        for view in Self.views.allObjects where view.sight?.shot.seed == aimed.seed { view.sight?.shot = aimed }
+        sight?.shot = aimed
+    }
+
+    private var shotAge: Double? { sight.map { lastRealTime - $0.begun } }
 
     // Nothing else starts once a bullet is due, so that every screen soon clears for it.
     private var isShotDue: Bool { settings.surprises != .off && lastRealTime >= nextShot }
 
     // Fires one bullet across every screen that stands beside this one. Waits if any of them is
-    // busy, as a bullet that vanished between screens would look wrong.
-    private func fireShot() {
+    // busy, as a bullet that vanished between screens would look wrong. Now and then something for
+    // it to hit appears on one of them first.
+    private func fireShot(reach: SIMD2<Double>) {
         let row = [self] + Self.views.allObjects.filter { $0 !== self && $0.isBeside(self) }
-        guard let wait = settings.surprises.shotWait, row.allSatisfy(\.isOpenRain) else { return }
+        guard let wait = settings.surprises.shotWait else { return }
+        if let target = row.first(where: { $0.targetAppeared != nil }) {
+            guard target.lastRealTime - target.targetAppeared! >= Self.targetTime else { return }
+            target.targetAppeared = nil
+        } else {
+            guard row.allSatisfy(\.isOpenRain) else { return }
+            if Int.random(in: 0..<3) == 0 {
+                for view in row { view.nextShot = view.lastRealTime }   // so nothing else starts on any of them
+                row.randomElement()!.addTarget(reach: reach)
+                return
+            }
+        }
         let frames = row.count > 1 ? row.compactMap { $0.window?.frame } : [bounds]
         let shot = Shot(across: frames, viewSlope: Double(Self.viewSlope)), pause = Double.random(in: wait)
         for (view, frame) in zip(row, frames) {
@@ -575,6 +625,18 @@ final class MatrixSaverView: ScreenSaverView {
             view.sight = Shot.Sight(shot, begun: view.lastRealTime + lastMoment - view.lastMoment, frame: frame)
             view.nextShot = view.lastRealTime + pause
         }
+    }
+
+    private func addTarget(reach: SIMD2<Double>) {
+        targetAppeared = lastRealTime
+        if Int.random(in: 0..<3) == 0 {
+            show = (lastRealTime, ClockFace(waits: true))
+            nextShow = lastRealTime + 20 + Double.random(in: settings.surprises.showWait ?? 0...0)
+            return
+        }
+        surprises = [Surprise(.allCases.randomElement()!, across: Double.random(in: -0.5...0.5), fuse: Self.targetTime + 0.5, waits: true,
+                              slowsTime: false, at: lastTime, flown: progress.flown, along: path,
+                              flySpeed: settings.flySpeed, reach: reach)]
     }
 
     private var isOpenRain: Bool {
@@ -597,10 +659,12 @@ final class MatrixSaverView: ScreenSaverView {
                 Float(it.height),
                 Float(it.forward - camera.forward)) * depth,
             axis: it.axis,
-            age: Float(lastTime - it.born),
+            push: SIMD3<Float>(it.push) * depth,
+            age: Float(it.age(at: lastTime, shotAge: shotAge)),
             fuse: Float(it.fuse),
             spin: Float(it.spin),
             force: Float(it.force),
+            squeeze: it.isStruck ? 0 : 0.3,
             ball: it.kind == .smith ? 1 : 0,
             side: UInt32(it.side),
             count: UInt32(it.count),

@@ -27,10 +27,12 @@ struct Uniforms {
 struct SurpriseUniforms {
     var centre: SIMD3<Float>
     var axis: SIMD3<Float>
+    var push: SIMD3<Float>
     var age: Float
     var fuse: Float
     var spin: Float
     var force: Float
+    var squeeze: Float
     var ball: UInt32
     var side: UInt32
     var count: UInt32
@@ -46,6 +48,7 @@ struct ScreenCharacter {
     var light: Float
     var white: Float      // 0 for the rain colour, 1 for almost white
     var mirrored: Float
+    var angle: Float = 0
 }
 
 let glyphWidth = 128
@@ -214,6 +217,7 @@ struct Shot {
     float age;
     float fallen;
     float fallRate;
+    uint isGold;
     uint seed;
 };
 
@@ -258,6 +262,7 @@ static bool isRefilled(Hit hit, uint id, constant Shot &shot) {
 }
 
 // Debris drifts while time is slow, then speeds up with everything else.
+// Must match Shot in Swift.
 static float debrisClock(float age, constant Shot &shot) {
     float late = max(age - shot.release, 0.0);
     return 0.32 * age + 0.68 * (late < 1.0 ? 0.5 * late * late : late - 0.5);
@@ -463,10 +468,12 @@ vertex float4 hidingVertex(uint index [[vertex_id]], constant Uniforms &u [[buff
 struct Surprise {
     float3 centre;   // relative to the camera
     float3 axis;     // it turns around this
+    float3 push;     // how far a bullet carries the characters
     float age;       // seconds since it appeared
     float fuse;      // the age at which it explodes
     float spin;      // how fast it turns, in radians a second
     float force;     // how far the characters fly
+    float squeeze;   // how much it shrinks just before it explodes
     uint ball;       // 1 for a golden ball, 0 for a box
     uint side;       // characters along each edge of a box
     uint count;      // characters in total
@@ -495,7 +502,7 @@ vertex SurpriseVertex surpriseVertex(uint corner [[vertex_id]], uint index [[ins
 
     // Find the character's place, whether it is on an edge, and which way its faces point.
     float turn = it.age * it.spin;
-    float tighten = 1.0 - 0.3 * smoothstep(it.fuse - 0.5, it.fuse, it.age);
+    float tighten = 1.0 - it.squeeze * smoothstep(it.fuse - 0.5, it.fuse, it.age);
     float3 p;
     float facing = 0.0;   // 1 when a face points straight at the camera
     bool edge = false;
@@ -533,6 +540,7 @@ vertex SurpriseVertex surpriseVertex(uint corner [[vertex_id]], uint index [[ins
     float3 jitter = float3(chance, hash01(index, it.seed, 2u), hash01(index, it.seed, 3u)) - 0.5;
     float3 outwards = normalize(p + jitter * float(it.side));
     p += outwards * it.force * mix(8.0, 34.0, hash01(index, it.seed, 4u)) * (1.0 - exp(-1.6 * gone));
+    p += it.push * mix(0.4, 1.4, hash01(index, it.seed, 5u)) * (1.0 - exp(-1.6 * gone));
     p.y -= 1.5 * gone * gone;
 
     float3 centre = it.centre + p;
@@ -658,7 +666,8 @@ vertex SurpriseVertex bulletVertex(uint corner [[vertex_id]], uint index [[insta
     float lit = 0.35 + 0.65 * saturate(0.5 * facing + 0.7 * sin(angle));
     bool band = index % kBulletLength == 3u;
     float hot = max(smoothstep(0.75, 1.0, place), band ? 0.7 : 0.0);
-    out.colour = mix(kAgentColour, float3(1.0, 0.97, 0.88), hot) * max(lit, hot) * 1.3 * u.fade;
+    float3 colour = shot.isGold == 1u ? kAgentColour : u.trail;
+    out.colour = mix(colour, 0.85 + 0.15 * colour, hot) * max(lit, hot) * 1.3;   // not dimmed with the rain behind the time
     out.glyph = hashInt(index, uint(shot.age * 3.0 + hash01(index, shot.seed, 5u) * 9.0), shot.seed) % u.glyphs;
     return out;
 }
@@ -671,6 +680,7 @@ struct ScreenCharacter {
     float light;
     float white;
     float mirrored;
+    float angle;
 };
 
 struct ScreenVertex {
@@ -686,7 +696,9 @@ vertex ScreenVertex screenVertex(uint corner [[vertex_id]], uint index [[instanc
     ScreenCharacter it = characters[index];
     float2 side = float2(float(corner & 1u), float(corner >> 1u));
     ScreenVertex out;
-    out.position = float4(it.centre + (side - 0.5) * it.size, 0.0, 1.0);
+    float2 q = (side - 0.5) * float2(1.0, RAIN_CELL_ASPECT);
+    q = float2(q.x * cos(it.angle) - q.y * sin(it.angle), q.x * sin(it.angle) + q.y * cos(it.angle));
+    out.position = float4(it.centre + q / float2(1.0, RAIN_CELL_ASPECT) * it.size, 0.0, 1.0);
     out.uv = float2(it.mirrored > 0.5 ? 1.0 - side.x : side.x, 1.0 - side.y);
     out.colour = mix(u.trail, 0.85 + 0.15 * u.trail, it.white) * it.light;
     out.glyph = it.glyph;

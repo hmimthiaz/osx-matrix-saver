@@ -108,7 +108,7 @@ struct Surprise {
 
     let kind: Kind
     let born: Double
-    let fuse: Double
+    private(set) var fuse: Double
     let slowsTime: Bool
     var hasExploded = false
     let side = Int.random(in: 4...9)
@@ -119,6 +119,7 @@ struct Surprise {
     let forward: Double
     let sideways: Double
     let height: Double
+    private var struck: (by: Shot, at: Double, push: SIMD3<Double>)?
 
     var count: Int {
         kind == .smith ? side * side * 5 : side * side * side
@@ -126,9 +127,10 @@ struct Surprise {
 
     // Placed where the camera will be looking when it explodes. `reach` is half the width and
     // half the height of the view, one unit of distance away. `across` runs from -1 to 1.
-    init(_ kind: Kind, across: Double, fuse: Double, slowsTime: Bool, at time: Double, flown: Double, along path: CameraPath, flySpeed: Double, reach: SIMD2<Double>) {
+    // `waits` is for one that a bullet will set off at about that time.
+    init(_ kind: Kind, across: Double, fuse: Double, waits: Bool = false, slowsTime: Bool, at time: Double, flown: Double, along path: CameraPath, flySpeed: Double, reach: SIMD2<Double>) {
         self.kind = kind
-        self.fuse = fuse
+        self.fuse = waits ? Self.waits : fuse
         self.slowsTime = slowsTime
         born = time
         let later = time + fuse
@@ -141,8 +143,29 @@ struct Surprise {
         height = ahead * reach.y * Double.random(in: -0.5...0.5)
     }
 
-    func isFinished(at time: Double) -> Bool {
-        time - born > fuse + Self.debrisTime
+    // One that waits for a bullet never goes off by itself.
+    static let waits = 1e6
+
+    // `facing` is the camera's yaw. The debris is carried along with the bullet.
+    mutating func strike(by shot: Shot, at time: Double, facing yaw: Double) {
+        fuse = time - born
+        hasExploded = true
+        let along = shot.direction * shot.force * shot.away * 0.5
+        struck = (shot, shot.strikes ?? 0, SIMD3(along.x * cos(yaw), along.y, -along.x * sin(yaw)))
+    }
+
+    var isStruck: Bool { struck != nil }
+    var push: SIMD3<Double> { struck?.push ?? .zero }   // in view depths
+
+    // `shotAge` is the age of the bullet that struck it.
+    func age(at time: Double, shotAge: Double?) -> Double {
+        guard let struck = struck else { return time - born }
+        guard let shotAge = shotAge else { return fuse + Self.debrisTime + 1 }
+        return fuse + max(struck.by.debrisClock(at: shotAge) - struck.by.debrisClock(at: struck.at), 0)
+    }
+
+    func isFinished(at time: Double, shotAge: Double?) -> Bool {
+        age(at: time, shotAge: shotAge) > fuse + Self.debrisTime
     }
 }
 
@@ -217,5 +240,12 @@ struct CameraView {
         forward = bulletTime.forward - (ahead * cos(swing) - aside * sin(swing))
         sideways = bulletTime.sideways - (aside * cos(swing) + ahead * sin(swing))
         yaw += Float(swing)
+    }
+
+    // Where something is as the camera sees it: to the right, up and ahead.
+    func place(of thing: SIMD3<Double>) -> SIMD3<Double> {
+        let turn = simd_quatd(angle: Double(bank), axis: [0, 0, 1]) * simd_quatd(angle: Double(pitch), axis: [1, 0, 0])
+            * simd_quatd(angle: -Double(yaw), axis: [0, 1, 0])
+        return turn.act(thing - SIMD3(sideways, 0, forward))
     }
 }

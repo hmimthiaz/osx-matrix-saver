@@ -18,6 +18,7 @@ struct ShotUniforms {
     var age: Float = -1      // below zero when there is no bullet
     var fallen: Float = 0
     var fallRate: Float = 0
+    var isGold: UInt32 = 1   // otherwise it has the colour of the rain
     var seed: UInt32 = 0
 }
 
@@ -32,37 +33,84 @@ struct Shot {
     // Its line across the desktop, in points.
     let start: Double
     let speed: Double     // below zero when it flies to the left
-    let middle: SIMD2<Double>
-    let tilt: Double
+    private(set) var middle: SIMD2<Double>
+    private(set) var tilt: Double
     let scale: Double     // points for a slope of 1, on the smallest screen
     let pace: Double      // from 0 for a slow bullet to 1 for a fast one
     let release: Double
-    let away = Double.random(in: 0.13...0.2)   // in view depths
+    private(set) var away = Double.random(in: 0.13...0.2)   // in view depths
+    private(set) var strikes: Double?   // the age at which it hits what it was aimed at
+    private var isGold = true
+    private let frames: [CGRect]
     let seed = UInt32.random(in: 0..<100_000)
 
     // `viewSlope` is half the height of a view, one unit of distance away.
     init(across frames: [CGRect], viewSlope: Double) {
-        let first = frames.min { $0.minX < $1.minX }!, last = frames.max { $0.maxX < $1.maxX }!
-        let left = Double(first.minX), right = Double(last.maxX)
+        self.frames = frames
+        let left = Double(frames.map(\.minX).min()!), right = Double(frames.map(\.maxX).max()!)
         let isShared = frames.count > 1
         scale = Double(frames.map(\.height).min()!) / 2 / viewSlope
         pace = Double.random(in: 0...1)
         let fliesRight = Bool.random()
         speed = scale * (0.5 + 1.1 * pace) * (isShared ? 1.5 : 1) * (fliesRight ? 1 : -1)
-        let ends = Self.randomEnds(first, last, frames: frames)
+        let ends = Self.randomEnds(frames)!
         tilt = (ends.right - ends.left) / (right - left)
         middle = SIMD2((left + right) / 2, (ends.left + ends.right) / 2)
         start = fliesRight ? left - 0.08 * scale : right + 0.08 * scale
         release = Self.enters + (right - left + 0.38 * scale) / abs(speed)
     }
 
+    var force: Double { 0.45 + 1.25 * pace }
+
+    // The way it flies, across and up.
+    var direction: SIMD2<Double> { simd_normalize(SIMD2(1, tilt)) * (speed > 0 ? 1 : -1) }
+
+    // Aiming can wait until just before the bullet comes into view, when the camera has almost
+    // stopped, so it never misses.
+    static let aims = 0.85
+
+    mutating func aim(at target: SIMD2<Double>, away: Double, isGold: Bool) {
+        self.isGold = isGold
+        if let ends = Self.randomEnds(frames, through: target) {
+            let left = Double(frames.map(\.minX).min()!), right = Double(frames.map(\.maxX).max()!)
+            tilt = (ends.right - ends.left) / (right - left)
+        } else {
+            tilt = 0
+        }
+        middle = target
+        self.away = away
+        strikes = Self.enters + (target.x - start) / speed
+    }
+
+    // The age at which the tip passes a place on the desktop, and how far above the line it is, as a slope.
+    func passes(_ point: SIMD2<Double>) -> (age: Double, above: Double) {
+        let up = point.y - middle.y - tilt * (point.x - middle.x), stretch = 1 + tilt * tilt
+        let nearest = point.x + up * tilt / stretch
+        return (Self.enters + (nearest - start) / speed, up / sqrt(stretch) / scale)
+    }
+
+    // Debris drifts while time is slow, then speeds up with everything else. Must match the shader.
+    func debrisClock(at age: Double) -> Double {
+        let late = max(age - release, 0)
+        return 0.32 * age + 0.68 * (late < 1 ? 0.5 * late * late : late - 0.5)
+    }
+
     // The heights at which the line meets the far left and far right. They can be a little above
     // or below the screen, so some bullets come in through the top or the bottom.
-    private static func randomEnds(_ first: CGRect, _ last: CGRect, frames: [CGRect]) -> (left: Double, right: Double) {
-        while true {
-            let from = Double.random(in: -0.2...1.2), to = Double.random(in: -0.2...1.2)
+    // A line through a target may not exist, so this gives up in the end.
+    private static func randomEnds(_ frames: [CGRect], through target: SIMD2<Double>? = nil) -> (left: Double, right: Double)? {
+        let first = frames.min { $0.minX < $1.minX }!, last = frames.max { $0.maxX < $1.maxX }!
+        for _ in 0..<(target == nil ? Int.max : 300) {
+            let from = Double.random(in: -0.2...1.2)
+            var to = Double.random(in: -0.2...1.2)
+            if let target = target {
+                let left = Double(first.minY) + from * Double(first.height)
+                let right = left + (target.y - left) * Double(last.maxX - first.minX) / (target.x - Double(first.minX))
+                to = (right - Double(last.minY)) / Double(last.height)
+                if to < -0.2 || to > 1.2 { continue }
+            }
             // A flat line through the middle is the dullest, so leave those out.
-            if abs(from - to) < 0.25, abs(from + to - 1) < 0.5 { continue }
+            if target == nil, abs(from - to) < 0.25, abs(from + to - 1) < 0.5 { continue }
             let left = Double(first.minY) + from * Double(first.height), right = Double(last.minY) + to * Double(last.height)
             let tilt = (right - left) / Double(last.maxX - first.minX)
             // It has to be in view where it passes from one screen to the next.
@@ -75,6 +123,7 @@ struct Shot {
             }
             if isSeen { return (left, right) }
         }
+        return nil
     }
 
     var length: Double { release + 4.7 }
@@ -85,7 +134,7 @@ struct Shot {
 
     // The shot as one screen sees it.
     struct Sight {
-        let shot: Shot
+        var shot: Shot
         let begun: Double
         let frame: CGRect
         private var view: CameraView?
@@ -130,11 +179,12 @@ struct Shot {
                 away: Float(shot.away) * depth,
                 size: Float(0.17 * shot.scale / points),
                 gap: Float((0.075 + 0.105 * shot.pace) * shot.scale / points),
-                force: Float(0.45 + 1.25 * shot.pace),
+                force: Float(shot.force),
                 release: Float(shot.release),
                 age: Float(now - begun),
                 fallen: Float(fallen),
                 fallRate: Float(Shot.slowest * rainSpeed),
+                isGold: shot.isGold ? 1 : 0,
                 seed: shot.seed)
         }
     }

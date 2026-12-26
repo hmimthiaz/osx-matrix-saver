@@ -138,7 +138,8 @@ build folder.
 - Some explosions trigger slow motion: everything almost stops while the camera swings around them.
 - Every 10 minutes or so, time almost stops and a bullet crosses the screen, shattering the rain in
   its way. Its side, angle and speed are random, and faster ones hit harder. When screens stand side
-  by side, one bullet crosses them all.
+  by side, one bullet crosses them all. About one in three hits something
+  on its way: a box, a ball or the time.
 - Once in a while the rain cuts out and a line from the film types itself. It only uses your first
   name if you turn on **Greet me by name**.
 - Once in a while characters fall into place to show the time, then crumble away.
