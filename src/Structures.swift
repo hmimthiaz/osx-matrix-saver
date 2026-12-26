@@ -43,7 +43,7 @@ struct Structure {
     private let path: CameraPath
     private let start: Double                      // in seconds of normal-speed flight
 
-    enum Kind: CaseIterable { case longBend, sBends, winding, hills, curvedTunnel, curvedGates, wandering, wanderingLevel }
+    enum Kind: CaseIterable { case longBend, sBends, winding, hills, curvedTunnel, curvedGates, wandering, wanderingLevel, street }
 
     // Chooses the camera's detour first, then builds the structure around it.
     static func make(_ kind: Kind, flown: Double, depth: Double, path: inout CameraPath) -> Structure {
@@ -64,6 +64,8 @@ struct Structure {
             structure.addTunnel(radius: .random(in: 8...10))
         case .curvedGates:
             structure.addGates(spacing: .random(in: 9...12))
+        case .street:
+            structure.addStreet()
         }
         return structure
     }
@@ -87,6 +89,8 @@ struct Structure {
             return ({ _ in 0 }, { size * sin(3 * .pi * $0) * smooth($0, from: 0, to: 0.4) * (1 - smooth($0, from: 0.6, to: 1)) })
         case .wanderingLevel:   // different bends every time, on a level road
             return (randomWave(steepest: scale * .random(in: 0.5...0.7)), { _ in 0 })
+        case .street:   // gentler, so buildings on the inside of a bend have room
+            return (randomWave(steepest: scale * .random(in: 0.3...0.5)), { _ in 0 })
         case .wandering, .curvedTunnel:   // bends and hills together, different every time
             return (randomWave(steepest: scale * .random(in: 0.5...0.7)), randomWave(steepest: scale * .random(in: 0.2...0.35)))
         }
@@ -247,6 +251,153 @@ struct Structure {
             for (left, right, low) in [(-wide, -door, bottom), (door, wide, bottom), (-door, door, beamBottom)] {
                 let back = ahead + 0.4, left = Double(left), right = Double(right)
                 hide(corner(back, left, low), corner(back, right, low), corner(back, right, top), corner(back, left, top))
+            }
+        }
+    }
+
+    // MARK: - Streets
+
+    // Ground for one building, turned to face along the street. Buildings keep straight walls, even
+    // on a bend.
+    private struct Plot {
+        let middle: SIMD2<Double>
+        let right: SIMD2<Double>
+        let ahead: SIMD2<Double>
+
+        func place(_ across: Double, _ along: Double) -> SIMD2<Double> {
+            middle + right * across + ahead * along
+        }
+    }
+
+    private func plot(at ahead: Double) -> Plot {
+        let slope = centre(at: ahead + 0.5) - centre(at: ahead - 0.5)
+        let stretch = (1 + slope * slope).squareRoot()
+        return Plot(middle: SIMD2(centre(at: ahead), ahead),
+                    right: SIMD2(1, -slope) / stretch, ahead: SIMD2(slope, 1) / stretch)
+    }
+
+    private mutating func addColumn(at place: SIMD2<Double>, bottom: Double, rows: Int, style: StructureColumn.Style) {
+        columns.append(StructureColumn(
+            place: SIMD2<Float>(place), bottom: Float(bottom), top: Float(bottom + Double(rows) * glyphAspect),
+            id: .random(in: 0...(.max)), style: style))
+    }
+
+    // One straight wall, with the surface behind it moved `inset` towards the inside of the building.
+    private mutating func addWall(from a: SIMD2<Double>, to b: SIMD2<Double>, inset: SIMD2<Double>, bottom: Double, rows: Int) {
+        let count = max(Int(simd_length(b - a).rounded()), 1)
+        for step in 0...count {
+            addColumn(at: a + (b - a) * Double(step) / Double(count), bottom: bottom, rows: rows,
+                      style: step == 0 || step == count ? .edge : .plain)
+        }
+        hideWall(from: a + inset, to: b + inset, bottom: bottom, rows: rows)
+    }
+
+    private mutating func hideWall(from a: SIMD2<Double>, to b: SIMD2<Double>, bottom: Double, rows: Int) {
+        let top = bottom + Double(rows) * glyphAspect
+        func point(_ place: SIMD2<Double>, _ up: Double) -> MTLPackedFloat3 {
+            MTLPackedFloat3Make(Float(place.x), Float(up), Float(place.y))
+        }
+        hide(point(a, bottom), point(b, bottom), point(b, top), point(a, top))
+    }
+
+    // The front and both sides. The back is never seen, as the camera only flies forwards.
+    private mutating func addBox(_ plot: Plot, across: ClosedRange<Double>, along: ClosedRange<Double>, bottom: Double, rows: Int) {
+        let left = across.lowerBound, right = across.upperBound, front = along.lowerBound, back = along.upperBound
+        addWall(from: plot.place(left, front), to: plot.place(right, front), inset: plot.ahead * 0.4, bottom: bottom, rows: rows)
+        addWall(from: plot.place(left, front), to: plot.place(left, back), inset: plot.right * 0.4, bottom: bottom, rows: rows)
+        addWall(from: plot.place(right, front), to: plot.place(right, back), inset: plot.right * -0.4, bottom: bottom, rows: rows)
+    }
+
+    private mutating func addRoundTower(_ plot: Plot, across: Double, radius: Double, bottom: Double, rows: Int) {
+        let count = Int((2 * .pi * radius).rounded()), sides = 16
+        func edge(_ turn: Double, _ size: Double) -> SIMD2<Double> {
+            plot.place(across + cos(2 * .pi * turn) * size, sin(2 * .pi * turn) * size)
+        }
+        for step in 0..<count {
+            addColumn(at: edge(Double(step) / Double(count), radius), bottom: bottom, rows: rows, style: step % 6 == 0 ? .edge : .plain)
+        }
+        for side in 0..<sides {
+            hideWall(from: edge(Double(side) / Double(sides), radius - 0.5), to: edge(Double(side + 1) / Double(sides), radius - 0.5),
+                     bottom: bottom, rows: rows)
+        }
+    }
+
+    // A building of a random kind. `across` is its side nearest the street.
+    private mutating func addBuilding(_ plot: Plot, side: Double, across: Double, width: Double, depth: Double, ground: Double, rows: Int) {
+        // `inset` makes each storey block smaller than the one below.
+        func block(_ inset: Double) -> (across: ClosedRange<Double>, along: ClosedRange<Double>) {
+            let near = side * (across + inset), far = side * (across + width - inset)
+            return (min(near, far)...max(near, far), (inset - depth / 2)...(depth / 2 - inset))
+        }
+        let whole = block(0)
+        switch Int.random(in: 0..<10) {
+        case 0..<2 where rows >= 12:   // stepped
+            let steps = Int.random(in: 2...4), inset = min(width, depth) / 2 / Double(steps + 1)
+            var bottom = ground
+            for step in 0..<steps {
+                let part = block(inset * Double(step)), tall = rows / steps
+                addBox(plot, across: part.across, along: part.along, bottom: bottom, rows: tall)
+                bottom += Double(tall) * glyphAspect
+            }
+        case 2..<4:   // round
+            let radius = min(width, depth) / 2
+            addRoundTower(plot, across: side * (across + radius), radius: radius, bottom: ground, rows: rows)
+        case 4..<6:   // with a mast
+            addBox(plot, across: whole.across, along: whole.along, bottom: ground, rows: rows)
+            let mast = block(min(width, depth) / 2 - 1)
+            addBox(plot, across: mast.across, along: mast.along, bottom: ground + Double(rows) * glyphAspect, rows: .random(in: 5...12))
+        default:
+            addBox(plot, across: whole.across, along: whole.along, bottom: ground, rows: rows)
+        }
+    }
+
+    // Something overhead, from one side of the street to the other.
+    private mutating func addCrossing(_ plot: Plot, halfWidth: Double, depth: Double, bottom: Double, rows: Int) {
+        let along = -depth / 2, wall = plot.ahead * 0.4
+        addWall(from: plot.place(-halfWidth, along), to: plot.place(halfWidth, along), inset: wall, bottom: bottom, rows: rows)
+        // Its underside, which the camera passes below.
+        let corners = [(-halfWidth, along + 0.4), (halfWidth, along + 0.4), (halfWidth, -along), (-halfWidth, -along)].map {
+            plot.place($0.0, $0.1)
+        }.map { MTLPackedFloat3Make(Float($0.x), Float(bottom), Float($0.y)) }
+        hide(corners[0], corners[1], corners[2], corners[3])
+    }
+
+    // A street that is different every time: its bends, width, skyline, buildings and crossings.
+    private mutating func addStreet() {
+        let ground = -6.0, road = Double.random(in: 8.5...11)
+        let skyline = Double.random(in: 10...24), variety = Double.random(in: 0.3...0.8), gaps = Double.random(in: 1...6)
+        addFloor(halfWidth: road + 2, at: ground)
+
+        for side in [-1.0, 1.0] {
+            for isBehind in [false, true] {   // a second, taller row shows above and between the first
+                var ahead = isBehind ? Double.random(in: 4...14) : Double.random(in: 0...4)
+                while true {
+                    let depth = Double.random(in: 7...16), width = Double.random(in: 7...12)
+                    guard ahead + depth <= length else { break }
+                    let height = (isBehind ? 1.6 : 1) * skyline * Double.random(in: (1 - variety)...(1 + variety))
+                    let across = isBehind ? road + .random(in: 16...20) : road + .random(in: 0.5...3)
+                    addBuilding(plot(at: ahead + depth / 2), side: side, across: across, width: width, depth: depth,
+                                ground: ground, rows: max(Int(height), 8))
+                    ahead += depth + gaps * .random(in: 0.5...1.5) + (isBehind ? 5 : 0)
+                }
+            }
+        }
+
+        // Up to four footbridges or archways, spread out so they never crowd each other.
+        let crossings = Int.random(in: 0...4)
+        for crossing in 0..<crossings {
+            let ahead = length * (Double(crossing) + .random(in: 0.3...0.8)) / Double(crossings)
+            let plot = plot(at: ahead)
+            if Bool.random() {
+                addCrossing(plot, halfWidth: road + 4, depth: 3, bottom: .random(in: 7...14), rows: .random(in: 2...3))
+            } else {
+                let depth = Double.random(in: 6...10), bottom = Double.random(in: 7...11), rows = Int.random(in: 6...14)
+                let legRows = Int(((bottom - ground) / glyphAspect).rounded()) + rows
+                addCrossing(plot, halfWidth: road, depth: depth, bottom: ground + Double(legRows - rows) * glyphAspect, rows: rows)
+                for side in [-1.0, 1.0] {
+                    addBox(plot, across: min(side * road, side * (road + 9))...max(side * road, side * (road + 9)),
+                           along: (-depth / 2)...(depth / 2), bottom: ground, rows: legRows)
+                }
             }
         }
     }
