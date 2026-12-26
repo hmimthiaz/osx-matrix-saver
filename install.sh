@@ -3,8 +3,8 @@
 set -euo pipefail
 
 # Update both for each release, using the lines that ./build.sh package prints.
-VERSION="2.0.1"
-SHA256="3a492dac3f8a9d9e47c80c82646c60180649474485066b431ed616cfd61d5df0"
+VERSION="2.1.0"
+SHA256="7de4549554ca3230114c4b318f787abcb1c08f0d3dcf847f9b32221796e80002"
 
 REPO="https://github.com/hmimthiaz/osx-matrix-saver"
 NAME="Matrix Saver.saver"
