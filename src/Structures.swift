@@ -9,7 +9,15 @@ struct StructureColumn {
     var bottom: Float
     var top: Float
     var id: UInt32
-    var style: Style
+    var style: UInt32         // kept whole, as an enum would fill only one of its four bytes
+
+    init(place: SIMD2<Float>, bottom: Float, top: Float, id: UInt32, style: Style) {
+        self.place = place
+        self.bottom = bottom
+        self.top = top
+        self.id = id
+        self.style = style.rawValue
+    }
 
     enum Style: UInt32 {
         case plain = 0

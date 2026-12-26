@@ -41,6 +41,11 @@ struct CameraPath {
         detour = Detour(start: start, length: length, sideways: sideways, height: height)
     }
 
+    // A new detour before the last one is over would make the camera jump.
+    func isOnDetour(at distance: Double) -> Bool {
+        detour.map { distance < $0.start + $0.length } ?? false
+    }
+
     func height(at distance: Double) -> Double {
         detour.map { $0.height($0.progress(at: distance)) } ?? 0
     }
@@ -87,12 +92,13 @@ struct Progress {
     private var time = 0.0
     private var surging = 1.0       // 0 holds a steady speed
 
-    mutating func advance(to now: Double, along path: CameraPath, settings: Settings, isSteady: Bool) {
+    // `flight` below 1 holds the camera back while the rain goes on.
+    mutating func advance(to now: Double, along path: CameraPath, settings: Settings, isSteady: Bool, flight: Double) {
         guard now > time else { return }
         let elapsed = now - time
         surging = isSteady ? max(surging - elapsed / 6, 0) : min(surging + elapsed / 6, 1)
         let surged = path.distance(at: now) - path.distance(at: time)
-        flown += (elapsed + (surged - elapsed) * surging) * settings.flySpeed
+        flown += (elapsed + (surged - elapsed) * surging) * settings.flySpeed * flight
         fallen += (now - time) * settings.rainSpeed
         time = now
     }

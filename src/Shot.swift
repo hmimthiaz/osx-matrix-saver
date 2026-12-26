@@ -45,7 +45,9 @@ struct Shot {
     let seed = UInt32.random(in: 0..<100_000)
 
     // `viewSlope` is half the height of a view, one unit of distance away.
-    init(across frames: [CGRect], viewSlope: Double) {
+    // Fails when the screens stand so unevenly that no line could cross them all in view.
+    init?(across frames: [CGRect], viewSlope: Double) {
+        guard let ends = Self.randomEnds(frames) else { return nil }
         self.frames = frames
         let left = Double(frames.map(\.minX).min()!), right = Double(frames.map(\.maxX).max()!)
         let isShared = frames.count > 1
@@ -53,7 +55,6 @@ struct Shot {
         pace = Double.random(in: 0...1)
         let fliesRight = Bool.random()
         speed = scale * (0.5 + 1.1 * pace) * (isShared ? 1.5 : 1) * (fliesRight ? 1 : -1)
-        let ends = Self.randomEnds(frames)!
         tilt = (ends.right - ends.left) / (right - left)
         middle = SIMD2((left + right) / 2, (ends.left + ends.right) / 2)
         start = fliesRight ? left - 0.08 * scale : right + 0.08 * scale
@@ -97,10 +98,10 @@ struct Shot {
 
     // The heights at which the line meets the far left and far right. They can be a little above
     // or below the screen, so some bullets come in through the top or the bottom.
-    // A line through a target may not exist, so this gives up in the end.
+    // There may be no such line, so this gives up in the end.
     private static func randomEnds(_ frames: [CGRect], through target: SIMD2<Double>? = nil) -> (left: Double, right: Double)? {
         let first = frames.min { $0.minX < $1.minX }!, last = frames.max { $0.maxX < $1.maxX }!
-        for _ in 0..<(target == nil ? Int.max : 300) {
+        for _ in 0..<1000 {
             let from = Double.random(in: -0.2...1.2)
             var to = Double.random(in: -0.2...1.2)
             if let target = target {
@@ -111,6 +112,9 @@ struct Shot {
             }
             // A flat line through the middle is the dullest, so leave those out.
             if target == nil, abs(from - to) < 0.25, abs(from + to - 1) < 0.5 { continue }
+            // On a single screen, most of the line has to be in view.
+            let isIn = (0...20).filter { (0...1).contains(from + (to - from) * Double($0) / 20) }.count
+            if frames.count == 1, isIn < 13 { continue }
             let left = Double(first.minY) + from * Double(first.height), right = Double(last.minY) + to * Double(last.height)
             let tilt = (right - left) / Double(last.maxX - first.minX)
             // It has to be in view where it passes from one screen to the next.
@@ -130,6 +134,12 @@ struct Shot {
 
     func clockRate(at age: Double) -> Double {
         1 - (1 - Self.slowest) * (smooth(age, from: 0.1, to: 0.8) - smooth(age, from: release, to: release + 1))
+    }
+
+    // The camera stops altogether while the bullet crosses. Otherwise its line would drift, by a
+    // different amount on each screen.
+    func flight(at age: Double) -> Double {
+        (clockRate(at: age) - Self.slowest) / (1 - Self.slowest)
     }
 
     // The shot as one screen sees it.

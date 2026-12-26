@@ -51,6 +51,7 @@ final class MatrixSaverView: ScreenSaverView {
     private var surprises: [Surprise] = []
     private var nextSurprise = Double.random(in: 8...25)
     private var structure: BuiltStructure?
+    private static let slowestForStructures = 0.3
     private var nextStructure = Double.random(in: 5...15)   // soon, so nobody waits minutes for the first
     private var lastStructure: Structure.Kind?
     private var queue: MTLCommandQueue?
@@ -113,8 +114,8 @@ final class MatrixSaverView: ScreenSaverView {
                 selector: #selector(saverDidStart),
                 name: Notification.Name("com.apple.screensaver.didstart"),
                 object: nil)
-            Self.views.add(self)
         }
+        Self.views.add(self)
     }
 
     @objc private func reloadSettings(_ note: Notification) {
@@ -444,9 +445,10 @@ final class MatrixSaverView: ScreenSaverView {
         lastTime = time
 
         updateShow(now: now)
-        progress.advance(to: time, along: path, settings: settings, isSteady: isNearStructure)
+        progress.advance(to: time, along: path, settings: settings, isSteady: isNearStructure,
+                         flight: sight.map { $0.shot.flight(at: now - $0.begun) / $0.shot.clockRate(at: now - $0.begun) } ?? 1)
         updateStructure(time: time, depth: Double(depth))
-        updateShot(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
+        updateShot(time: time, now: now)
         updateSurprises(time: time, now: now, reach: SIMD2(Double(viewSlope * width / height), Double(viewSlope)))
 
         // At normal speed, crossing the full depth takes 25 seconds.
@@ -478,10 +480,20 @@ final class MatrixSaverView: ScreenSaverView {
             clearWidth: Float(Structure.clearWidth),
             lap: UInt32(truncatingIfNeeded: Int(lap)),
             columns: UInt32(halfWidth * 5),
-            // Drops repeat every 60 rows at least. Leaning and turning can add a third to the height.
-            repeats: UInt32((2 * viewSlope * 1.35 * depth / Float(glyphAspect) / 60).rounded(.up)) + 1,
+            repeats: repeats(camera, depth: depth, halfWidth: halfWidth, aspect: width / height),
             seed: seed,
             glyphs: glyphCount)
+    }
+
+    // How often one drop can come up in the height of the view. It repeats every 60 rows at least,
+    // and is 34 long at most. When the camera turns, columns at one side are further from it.
+    private func repeats(_ camera: CameraView, depth: Float, halfWidth: Float, aspect: Float) -> UInt32 {
+        let yaw = abs(camera.yaw), pitch = abs(camera.pitch), half = atan(Self.viewSlope)
+        let atEdge = cos(yaw) - Self.viewSlope * aspect * 1.1 * sin(yaw)
+        let furthest = min(atEdge > 0.01 ? depth / atEdge : .infinity,
+                           depth * cos(yaw) + (depth * tan(yaw) + halfWidth) * sin(yaw))
+        let height = furthest * 1.05 * (tan(half + pitch) + tan(half - pitch))
+        return UInt32(((height / Float(glyphAspect) + 36) / 60).rounded(.up))
     }
 
     // The usual drift in speed would rush the bends, so it stops a while before they begin.
@@ -493,14 +505,15 @@ final class MatrixSaverView: ScreenSaverView {
     private func updateStructure(time: Double, depth: Double) {
         if let current = structure?.structure {
             // A new character or screen size changes the scale, so it would no longer fit the path.
+            // And when the camera hardly moves, it would stay for good and keep everything else away.
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
-            if isPassed || current.depth != depth {
+            if isPassed || current.depth != depth || settings.flySpeed < Self.slowestForStructures {
                 structure = nil
                 rest(for: 4...9)
                 nextStructure = time + Double.random(in: settings.surprises.structureWait ?? 0...0)
             }
         }
-        guard settings.surprises != .off, settings.flySpeed > 0, time >= nextStructure, !isShotDue, !isQuiet, let device = device,
+        guard settings.surprises != .off, settings.flySpeed >= Self.slowestForStructures, !path.isOnDetour(at: progress.flown), time >= nextStructure, !isShotDue, !isQuiet, let device = device,
               structure == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, sight == nil, show == nil,
               let kind = Structure.Kind.random(after: lastStructure) else { return }
         lastStructure = kind
@@ -531,7 +544,7 @@ final class MatrixSaverView: ScreenSaverView {
             explode(surprises[i], time: time, now: now)
         }
 
-        guard let wait = settings.surprises.wait, time >= nextSurprise, !isShotDue, !isQuiet, structure == nil, sight == nil, show == nil else { return }
+        guard let wait = settings.surprises.wait, time >= nextSurprise, !isShotDue, !isQuiet, surprises.isEmpty, structure == nil, sight == nil, show == nil else { return }
         nextSurprise = time + Double.random(in: wait)
 
         let isDuel = Int.random(in: 0..<6) == 0
@@ -569,12 +582,14 @@ final class MatrixSaverView: ScreenSaverView {
                               rainSpeed: settings.rainSpeed, now: lastRealTime)
     }
 
-    private func updateShot(time: Double, now: Double, reach: SIMD2<Double>) {
+    private func updateShot(time: Double, now: Double) {
         if let current = sight, now - current.begun > current.shot.length {
             sight = nil
+            clearTarget()   // in case the bullet never reached it
             rest(for: 2...5)
         }
-        if isShotDue { fireShot(reach: reach) }
+        if let appeared = targetAppeared, now - appeared > 30 { clearTarget() }
+        if isShotDue { fireShot() }
 
         if let sight = sight, let show = show, let clock = show.act as? ClockFace, clock.hit == nil, now - sight.begun >= Shot.aims {
             var aimed = sight.shot
@@ -598,6 +613,7 @@ final class MatrixSaverView: ScreenSaverView {
             let place = camera.place(of: SIMD3(it.sideways, it.height, it.forward))
             let points = Double(frame.height) / 2 / Double(Self.viewSlope)
             var aimed = shot
+            guard place.z > 0.03 else { return clearTarget() }   // too close to hit
             aimed.aim(at: SIMD2(Double(frame.midX), Double(frame.midY)) + SIMD2(place.x, place.y) / place.z * points, away: place.z,
                       isGold: it.kind == .neo)   // so it stands out from what it hits
             share(aimed)
@@ -618,31 +634,45 @@ final class MatrixSaverView: ScreenSaverView {
     // Fires one bullet across every screen that stands beside this one. Waits if any of them is
     // busy, as a bullet that vanished between screens would look wrong. Now and then something for
     // it to hit appears on one of them first.
-    private func fireShot(reach: SIMD2<Double>) {
-        let row = [self] + Self.views.allObjects.filter { $0 !== self && $0.isBeside(self) }
+    private func fireShot() {
+        var row = [self] + Self.views.allObjects.filter { $0 !== self && $0.isBeside(self) }
         guard let wait = settings.surprises.shotWait else { return }
-        if let target = row.first(where: { $0.targetAppeared != nil }) {
+        let aimedView = row.first { $0.targetAppeared != nil }
+        if let target = aimedView {
             guard target.lastRealTime - target.targetAppeared! >= Self.targetTime else { return }
             target.targetAppeared = nil
         } else {
             guard row.allSatisfy(\.isOpenRain) else { return }
             if Int.random(in: 0..<3) == 0 {
                 for view in row { view.nextShot = view.lastRealTime }   // so nothing else starts on any of them
-                row.randomElement()!.addTarget(reach: reach)
+                row.randomElement()!.addTarget()
                 return
             }
         }
-        let frames = row.count > 1 ? row.compactMap { $0.window?.frame } : [bounds]
-        let shot = Shot(across: frames, viewSlope: Double(Self.viewSlope)), pause = Double.random(in: wait)
-        for (view, frame) in zip(row, frames) {
+        func frames() -> [CGRect] { row.count > 1 ? row.compactMap { $0.window?.frame } : [bounds] }
+        var shot = Shot(across: frames(), viewSlope: Double(Self.viewSlope))
+        if shot == nil {   // the screens stand too unevenly to share one
+            row = row.filter { $0 === (aimedView ?? self) }
+            shot = Shot(across: frames(), viewSlope: Double(Self.viewSlope))
+        }
+        guard let shot = shot else { return }
+        let pause = Double.random(in: wait)
+        for (view, frame) in zip(row, row.count > 1 ? frames() : row.map(\.bounds)) {
             // Each view keeps its own time, last updated at its own latest frame.
             view.sight = Shot.Sight(shot, begun: view.lastRealTime + lastMoment - view.lastMoment, frame: frame)
             view.nextShot = view.lastRealTime + pause
         }
     }
 
-    private func addTarget(reach: SIMD2<Double>) {
+    private func clearTarget() {
+        targetAppeared = nil
+        surprises.removeAll { !$0.hasExploded && $0.fuse == Surprise.waits }
+        if let clock = show?.act as? ClockFace, clock.length == .infinity { show = nil }
+    }
+
+    private func addTarget() {
         targetAppeared = lastRealTime
+        let reach = SIMD2(Double(Self.viewSlope) * Double(bounds.width / bounds.height), Double(Self.viewSlope))
         if Int.random(in: 0..<3) == 0 {
             show = (lastRealTime, ClockFace(waits: true))
             nextShow = lastRealTime + 20 + Double.random(in: settings.surprises.showWait ?? 0...0)
