@@ -12,6 +12,10 @@ Now and then, something else turns up in the rain:
 | A box, about to explode | A golden ball, about to do the same |
 | <img src="screenshots/clock.png" width="440" alt="The time in large digits made of falling characters"> | <img src="screenshots/message.png" width="440" alt="A line of green text typed on a black screen"> |
 | The time | A typed message |
+| <img src="screenshots/corridor.png" width="440" alt="A curved corridor with walls and a floor of green characters"> | <img src="screenshots/tunnel.png" width="440" alt="A round tunnel of green characters, bending out of sight"> |
+| A corridor that bends out of sight | A tunnel |
+| <img src="screenshots/city.png" width="440" alt="A street between buildings made of green characters, with a bridge overhead"> | <img src="screenshots/bullet.png" width="440" alt="A golden bullet about to hit a box of green characters, leaving a gap in the rain"> |
+| A city street, different every time | A slow-motion bullet, about to hit a box |
 
 ## Requirements
 
