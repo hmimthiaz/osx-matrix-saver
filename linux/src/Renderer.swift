@@ -75,28 +75,45 @@ private final class BuiltStructure {
     }
 }
 
+// Something to check on its own.
+enum Scene {
+    case corridor(Structure.Kind), clock, comet, clockHit
+
+    static let all: [(name: String, scene: Scene)] = Structure.Kind.allCases.map { ("\($0)", .corridor($0)) }
+        + [("clock", .clock), ("comet", .comet), ("clockHit", .clockHit)]
+}
+
 // Flies through the rain and draws it into the current OpenGL ES context, which needs a depth buffer.
 struct Renderer {
     private static let viewSlope = 0.577   // half the screen height per unit of distance: 60 degrees
 
     private let settings: Settings
-    private let rain, walls, floor, hiding: Program
+    private let rain, walls, floor, hiding, screen: Program
+    private let onScreen: (array: GLuint, buffer: GLuint)    // the clock and the comet, filled again for each frame
     private let stretches: (array: GLuint, buffer: GLuint)   // the rain in view, filled again for each frame
     private let glyphCount: Int
     private var path = CameraPath()
     private let places = Rain(seed: .random(in: 0..<100_000))
     private var progress = Progress()
-    private var time = 0.0
+    private var time = 0.0             // slows down for a comet
+    private var now = 0.0              // does not
     private var built: BuiltStructure?
     private var nextStructure: Double
     private var lastStructure: Structure.Kind?
-    private let only: Structure.Kind?   // to check one kind at a time
+    private let only: Scene?
+    private var clock: Clock?
+    private var comet: Comet?
+    private var nextClock = Double.random(in: 15...35)
+    private var nextComet = Double.random(in: 120...300)   // sooner than later ones, as many runs are short
+
+    // Seconds since the clock or the comet began.
+    var age: Double? { (clock?.begun ?? comet?.begun).map { now - $0 } }
 
     // How far the camera is past the start of the corridor, in column widths, and how long that is.
     private(set) var corridor: (passed: Double, length: Double)?
 
     // The first corridor starts to form after this many seconds.
-    init(settings: Settings, glyphs: URL, firstCorridor: Double, only: Structure.Kind? = nil) throws {
+    init(settings: Settings, glyphs: URL, firstCorridor: Double, only: Scene? = nil) throws {
         self.settings = settings
         self.only = only
         nextStructure = firstCorridor
@@ -104,9 +121,11 @@ struct Renderer {
         walls = try Program(Shaders.wallVertex, Shaders.wallFragment)
         floor = try Program(Shaders.floorVertex, Shaders.floorFragment)
         hiding = try Program(Shaders.hidingVertex, Shaders.hidingFragment)
+        screen = try Program(Shaders.screenVertex, Shaders.screenFragment)
         glyphCount = try Self.loadGlyphs(glyphs)
 
         stretches = Self.makeStretches()
+        onScreen = Self.makeOnScreen()
         // Light adds up, so everything can be drawn in any order without sorting.
         glEnable(GLenum(GL_BLEND))
         glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE))
@@ -114,7 +133,9 @@ struct Renderer {
 
     // `scale` is the number of pixels per point.
     mutating func draw(elapsed: Double, width: Int, height: Int, scale: Double) {
-        time += min(max(elapsed, 0), 0.25)   // after a pause, carry on from where we were
+        let step = min(max(elapsed, 0), 0.25)   // after a pause, carry on from where we were
+        now += step
+        time += step * (comet.map { $0.rate(at: now - $0.begun) } ?? 1)
         // The usual drift in speed would rush the bends, so it stops a while before they begin.
         let isNear = built.map { $0.structure.forward - progress.flown / CameraPath.secondsPerDepth < 0.5 } ?? false
         progress.advance(to: time, along: path, settings: settings, isSteady: isNear, flight: 1)
@@ -122,6 +143,7 @@ struct Renderer {
         let focal = Double(height) / 2 / Self.viewSlope
         let normalDistance = focal / (settings.cellWidth * scale)   // where characters appear at their set size
         let depth = normalDistance * 3
+        updateShows(aspect: aspect)
         updateStructure(depth: depth)
         let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
         let view = CameraView(pose: pose, flown: progress.flown, bulletTime: nil, now: time)
@@ -163,6 +185,7 @@ struct Renderer {
         glDepthMask(GLboolean(GL_FALSE))
 
         use(rain)
+        if let clock = clock { glUniform1f(rain.place("fade"), Float(min(time / 1.5, 1) * clock.rainLevel(at: now - clock.begun))) }
         let lit = places.stretches(in: RainView(
             camera: camera, facing: [sin(view.yaw), cos(view.yaw)], depth: Float(depth), halfWidth: Float(halfWidth),
             sideways: Float(view.sideways * depth), rise: origin.y, forward: view.forward, fallen: Float(progress.fallen),
@@ -172,6 +195,16 @@ struct Renderer {
         glBindBuffer(GLenum(GL_ARRAY_BUFFER), stretches.buffer)
         lit.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
         glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(lit.count))
+
+        let shown = (clock?.glyphs(now: now, aspect: aspect) ?? []) + (comet?.glyphs(now: now) ?? [])
+        if !shown.isEmpty {
+            use(screen)
+            glUniform1f(screen.place("aspect"), Float(aspect))
+            glBindVertexArray(onScreen.array)
+            glBindBuffer(GLenum(GL_ARRAY_BUFFER), onScreen.buffer)
+            shown.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+            glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(shown.count))
+        }
 
         guard let built = built else { return }
         use(walls)
@@ -183,6 +216,34 @@ struct Renderer {
         glDrawArrays(GLenum(GL_TRIANGLE_STRIP), 0, GLsizei(built.structure.floor.count))
     }
 
+    // The clock and the comet come in open rain only. Half the comets are aimed at a clock.
+    private mutating func updateShows(aspect: Double) {
+        if let current = comet, now - current.begun > current.length { comet = nil }
+        if let current = clock, now - current.begun > current.length {
+            clock = nil
+            if comet == nil { nextStructure = max(nextStructure, time + 2) }
+        }
+        guard clock == nil, comet == nil, built == nil else { return }
+        var isComet = now >= nextComet, isAimed = Bool.random(), isClock = now >= nextClock
+        switch only {
+        case .corridor?: return
+        case .clock?: (isComet, isClock) = (false, now > 2)
+        case .comet?: (isComet, isAimed) = (now > 2, false)
+        case .clockHit?: (isComet, isAimed) = (now > 2, true)
+        case nil: break
+        }
+        if isComet {
+            let new = Comet(begun: now + (isAimed ? 3 : 0), aspect: aspect, through: isAimed ? [0, .random(in: -0.15...0.15)] : nil)
+            comet = new
+            if isAimed { clock = Clock(begun: now, colour: settings.trail, hit: new) }
+            nextComet = now + .random(in: 600...900)
+            nextClock = max(nextClock, now + 20)
+        } else if isClock {
+            clock = Clock(begun: now, colour: settings.trail)
+            nextClock = now + .random(in: 45...120)
+        }
+    }
+
     // Now and then the rain ahead lines up into something to fly through.
     private mutating func updateStructure(depth: Double) {
         if let current = built?.structure {
@@ -190,11 +251,18 @@ struct Renderer {
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
             if isPassed || current.depth != depth {
                 built = nil
-                nextStructure = time + .random(in: 10...15)
+                nextStructure = time + .random(in: 90...180)   // as on the Mac
             }
         }
-        guard built == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown),
-              let kind = only ?? Structure.Kind.random(after: lastStructure) else { return }
+        guard built == nil, clock == nil, comet == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
+        let kind: Structure.Kind
+        switch only {
+        case .corridor(let chosen)?: kind = chosen
+        case nil:
+            guard let next = Structure.Kind.random(after: lastStructure) else { return }
+            kind = next
+        default: return
+        }
         lastStructure = kind
         built = BuiltStructure(.make(kind, flown: progress.flown, depth: depth, path: &path))
     }
@@ -217,6 +285,28 @@ struct Renderer {
         for slot in 0..<GLuint(5) {
             glEnableVertexAttribArray(slot)
             glVertexAttribDivisor(slot, 1)   // one for each stretch, not each corner
+        }
+        return (array, buffer)
+    }
+
+    private static func makeOnScreen() -> (array: GLuint, buffer: GLuint) {
+        var array: GLuint = 0, buffer: GLuint = 0
+        glGenVertexArrays(1, &array)
+        glGenBuffers(1, &buffer)
+        glBindVertexArray(array)
+        glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
+        let size = GLsizei(MemoryLayout<ScreenGlyph>.stride)
+        func at(_ part: PartialKeyPath<ScreenGlyph>) -> UnsafeRawPointer? {
+            UnsafeRawPointer(bitPattern: MemoryLayout<ScreenGlyph>.offset(of: part)!)
+        }
+        glVertexAttribPointer(0, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.centre))
+        glVertexAttribPointer(1, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.size))
+        glVertexAttribPointer(2, 4, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.colour))
+        glVertexAttribPointer(3, 1, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.angle))
+        glVertexAttribIPointer(4, 1, GLenum(GL_UNSIGNED_INT), size, at(\.id))
+        for slot in 0..<GLuint(5) {
+            glEnableVertexAttribArray(slot)
+            glVertexAttribDivisor(slot, 1)
         }
         return (array, buffer)
     }

@@ -48,6 +48,40 @@ enum Shaders {
 
     """
 
+    // Each instance is one ScreenGlyph.
+    static let screenVertex = common + """
+    uniform float aspect;
+    layout(location = 0) in vec2 centre;
+    layout(location = 1) in vec2 size;
+    layout(location = 2) in vec4 colourAndLight;
+    layout(location = 3) in float angle;
+    layout(location = 4) in uint glyph;
+    out vec2 uv;
+    flat out vec4 tint;
+    flat out uint id;
+
+    void main() {
+        uv = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+        vec2 corner = (uv - 0.5) * vec2(1.0, -1.0) * size;
+        float s = sin(angle), c = cos(angle);
+        vec2 place = centre + vec2(corner.x * c - corner.y * s, corner.x * s + corner.y * c);
+        gl_Position = vec4(place.x / aspect, place.y, 0.0, 1.0);
+        tint = colourAndLight;
+        id = glyph;
+    }
+    """
+
+    static let screenFragment = common + character + """
+    in vec2 uv;
+    flat in vec4 tint;
+    flat in uint id;
+
+    void main() {
+        float high = 1.0 / max(fwidth(uv.x) + fwidth(uv.y), 0.0001);
+        drawCharacter(id, 0, uv, max(log2(160.0 / high), 0.0), 1.0, 0.0, tint.rgb, tint.a, high);
+    }
+    """
+
     // Each instance is one lit stretch of a column, laid out like RainStretch.
     static let rainVertex = common + """
     uniform mat4 camera;

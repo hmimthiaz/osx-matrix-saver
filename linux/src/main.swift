@@ -2,19 +2,19 @@ import CSystem
 import Foundation
 
 // Usage: coderain                      flies in a window until a key is pressed or it is closed
-//        coderain --pictures <folder> [kind]  saves a few pictures without showing anything
-//        coderain --speed [kind]       measures the drawing speed for 20 seconds without showing anything
-// The kind is a corridor or the street, such as hills. Without it, they come at random.
+//        coderain --pictures <folder> [scene]  saves a few pictures without showing anything
+//        coderain --speed [scene]      measures the drawing speed for 20 seconds without showing anything
+// The scene is a corridor, the street, the clock or the comet. Without it, corridors come at random.
 func run() throws {
     let arguments = CommandLine.arguments
     let mode = arguments.dropFirst().first
     let folder = mode == "--pictures" && arguments.count >= 3 ? URL(fileURLWithPath: arguments[2]) : nil
     let testsSpeed = mode == "--speed"
     let rest = arguments.dropFirst(folder != nil ? 3 : testsSpeed ? 2 : 1)
-    let only = rest.first.flatMap { name in Structure.Kind.allCases.first { "\($0)" == name } }
+    let only = rest.first.flatMap { name in Scene.all.first { $0.name == name }?.scene }
     guard rest.count == (only == nil ? 0 : 1), only == nil || folder != nil || testsSpeed else {
-        let kinds = Structure.Kind.allCases.map { "\($0)" }.joined(separator: ", ")
-        throw Failure("Usage: coderain [--pictures <folder> [kind] | --speed [kind]]\nKinds: \(kinds)")
+        let kinds = Scene.all.map(\.name).joined(separator: ", ")
+        throw Failure("Usage: coderain [--pictures <folder> [scene] | --speed [scene]]\nScenes: \(kinds)")
     }
 
     func check(_ worked: Bool, _ what: String) throws {
@@ -37,8 +37,8 @@ func run() throws {
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
     var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : 3, only: only)
     print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
-    if let folder = folder { return try savePictures(with: &renderer, to: folder) }
-    if testsSpeed { return try measureSpeed(of: &renderer) }
+    if let folder = folder { return try savePictures(with: &renderer, to: folder, of: only) }
+    if testsSpeed { return try measureSpeed(of: &renderer, in: only) }
 
     SDL_GL_SetSwapInterval(1)
     var last = SDL_GetTicksNS(), counted = last, frames = 0
@@ -64,15 +64,24 @@ func run() throws {
     }
 }
 
-func savePictures(with renderer: inout Renderer, to folder: URL) throws {
+func savePictures(with renderer: inout Renderer, to folder: URL, of scene: Scene?) throws {
     let width = 1280, height = 720
     try drawOffScreen(width: width, height: height)
 
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    // How far past the start of a corridor to take each one, in column widths.
-    for (index, mark) in [-60.0, -25, 5, 30, 55, 80].enumerated() {
+    // When to take each one: the age of a clock or comet, or how far past the start of a corridor in column widths.
+    let marks: [Double], isShow: Bool
+    switch scene {
+    case .clock?: (marks, isShow) = ([1.2, 1.7, 2.5, 5, 6.6, 7.2], true)
+    case .comet?: (marks, isShow) = ([1.4, 1.8, 2.2, 2.6, 3, 4], true)
+    case .clockHit?: (marks, isShow) = ([2.8, 4.4, 5, 5.6, 6.2, 7], true)
+    default: (marks, isShow) = ([-60, -25, 5, 30, 55, 80], false)
+    }
+    for (index, mark) in marks.enumerated() {
         let number = index + 1
-        repeat { renderer.draw(elapsed: 0.1, width: width, height: height, scale: 1) } while renderer.corridor.map { $0.passed < mark } ?? true
+        repeat {
+            renderer.draw(elapsed: isShow ? 0.05 : 0.1, width: width, height: height, scale: 1)
+        } while (isShow ? renderer.age : renderer.corridor?.passed).map { $0 < mark } ?? true
         glReadPixels(0, 0, GLsizei(width), GLsizei(height), GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &pixels)
         let error = glGetError()
         guard error == GLenum(GL_NO_ERROR) else { throw Failure("OpenGL error \(error)") }
@@ -85,21 +94,26 @@ func savePictures(with renderer: inout Renderer, to folder: URL) throws {
 }
 
 // Draws 1080p frames one at a time, waiting for each to finish, as fast as the graphics chip allows.
-func measureSpeed(of renderer: inout Renderer) throws {
+func measureSpeed(of renderer: inout Renderer, in scene: Scene?) throws {
+    let isShow: Bool
+    switch scene {
+    case .clock?, .comet?, .clockHit?: isShow = true
+    default: isShow = false
+    }
     let width = 1920, height = 1080
     try drawOffScreen(width: width, height: height)
-    for place in ["open rain", "inside a corridor"] {
+    for place in isShow ? ["during the show"] : ["open rain", "inside a corridor"] {
         // In steps too long to look smooth, up to the place to measure.
         var steps = 0
         repeat {
             renderer.draw(elapsed: 0.1, width: width, height: height, scale: 1)
             steps += 1
-        } while place == "open rain" ? steps < 25 : renderer.corridor.map { $0.passed < 5 } ?? true
+        } while place == "open rain" ? steps < 25 : isShow ? renderer.age.map { $0 < 1 } ?? true : renderer.corridor.map { $0.passed < 5 } ?? true
         glFinish()
 
         var times: [Double] = []
         let start = SDL_GetTicksNS()
-        while SDL_GetTicksNS() - start < 10_000_000_000, place == "open rain" || renderer.corridor.map({ $0.passed < $0.length }) ?? false {
+        while SDL_GetTicksNS() - start < 10_000_000_000, place == "open rain" || (isShow ? renderer.age != nil : renderer.corridor.map({ $0.passed < $0.length }) ?? false) {
             let begun = SDL_GetTicksNS()
             renderer.draw(elapsed: 1.0 / 60, width: width, height: height, scale: 1)
             glFinish()
