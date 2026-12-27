@@ -23,3 +23,7 @@ RUN curl -fsSL --connect-timeout 15 --max-time 90 --retry 5 --retry-all-errors -
          -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_GPU=OFF -DSDL_RENDER=OFF \
     && cmake --build /tmp/sdl/build && cmake --install /tmp/sdl/build --prefix /usr/local \
     && rm -rf /tmp/sdl /tmp/sdl.tar.gz
+
+# The fonts closest to the Mac's: medium weight Japanese for the rain, and one for typing.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk-extra fonts-noto-mono \
+    && rm -rf /var/lib/apt/lists/*

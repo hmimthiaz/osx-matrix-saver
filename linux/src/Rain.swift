@@ -8,9 +8,14 @@ struct RainStretch {
     var front: SIMD2<Int32>      // leading row,
     var cycle: SIMD2<Int32>      // and rows between repeats
     var light: Float
-    var isAccent: Float
+    var gold: Float              // 0 for the rain colour, 1 for gold
     var id: UInt32
     var drop: UInt32             // which of the two drops this is
+}
+
+struct RainColumn {
+    var place: SIMD2<Float>      // across and ahead, from the camera
+    var id: UInt32
 }
 
 // What the rain needs to know about the view. Distances are in column widths.
@@ -26,6 +31,7 @@ struct RainView {
     var gap: SIMD2<Float>                       // open rain is left out between these distances ahead,
     var clearWidth: Float                       // this far to each side of the path
     var centre: Float
+    var takeover: SIMD4<Float>                  // Smith's reach: centre (across and ahead), radius, strength
     var centres: [Float]                        // the path to the right of `centre`, evenly spaced along the gap
 }
 
@@ -37,15 +43,40 @@ struct Rain {
     func stretches(in view: RainView) -> [RainStretch] {
         var found: [RainStretch] = []
         found.reserveCapacity(4096)
-        let count = UInt32(view.halfWidth * 7)
-        let lap = view.forward.rounded(.down), travel = Float(view.forward - lap)
-        let thisLap = UInt32(truncatingIfNeeded: Int(lap))
-        for index in 0..<count { addColumn(index, of: count, lap: thisLap, travel: travel, view: view, to: &found) }
+        forEachColumn(in: view) { add($0, view: view, to: &found) }
         return found
     }
 
-    private func addColumn(_ index: UInt32, of count: UInt32, lap: UInt32, travel: Float, view: RainView,
-                           to found: inout [RainStretch]) {
+    // The columns with debris that can be in view now. The graphics chip checks every row of these, so
+    // this leaves out those that the bullet has not reached, those whose debris is gone, and those too
+    // far to the side. `edge` is the slope to the side of the view. Follows findHit in the shaders.
+    func struckColumns(in view: RainView, by shot: ShotUniforms, debrisClock: (Float) -> Float, edge: Float) -> [RainColumn] {
+        var found: [RainColumn] = []
+        let aside = shot.gap * abs(shot.tilt), now = debrisClock(shot.age)
+        let furthest = edge + 1.5 * shot.force + 0.5   // more than anything is thrown
+        forEachColumn(in: view) { column in
+            let from = column.place - shot.origin
+            let ahead = from.x * shot.facing.x + from.y * shot.facing.y
+            guard ahead >= 1 else { return }
+            let across = (from.x * shot.facing.y - from.y * shot.facing.x) / ahead
+            let middle = (across - shot.start) / shot.speed, spread = aside / abs(shot.speed)
+            guard shot.age > middle - spread, abs(across) < furthest,
+                  now - debrisClock(middle + spread + 1.6 * shot.gap) < 2.8 else { return }
+            found.append(column)
+        }
+        return found
+    }
+
+    private func forEachColumn(in view: RainView, _ use: (RainColumn) -> Void) {
+        let count = UInt32(view.halfWidth * 5)
+        let lap = view.forward.rounded(.down), travel = Float(view.forward - lap)
+        let thisLap = UInt32(truncatingIfNeeded: Int(lap))
+        for index in 0..<count {
+            if let column = findColumn(index, of: count, lap: thisLap, travel: travel, view: view) { use(column) }
+        }
+    }
+
+    private func findColumn(_ index: UInt32, of count: UInt32, lap: UInt32, travel: Float, view: RainView) -> RainColumn? {
         // Once the camera passes a column, it returns in the distance with a new id.
         var along = (Float(index) + share(index, seed, 1)) / Float(count) - travel
         var lap = lap
@@ -53,20 +84,30 @@ struct Rain {
             along += 1
             lap &+= 1
         }
-        // Fade in from the distance, and fade out before a column fills the screen.
         let id = hash(index, lap, seed)
-        let isAccent = share(id, seed, 8) < 0.05
-        let light = min((isAccent ? 2.6 : 2.1) * pow(max(1 - along, 0), 1.1), 1) * step(along, from: 0.03, to: 0.10)
-        guard light > 0 else { return }
         let place = Float(Int32(bitPattern: lap)) + (Float(index) + 0.5) / Float(count)
-        guard share(id, seed, 6) < density(at: place) else { return }
+        guard share(id, seed, 6) < density(at: place) else { return nil }
 
         // Golden ratio steps spread the columns evenly; the hash hides the pattern.
         let ahead = along * view.depth, middle = ahead * view.facing.x / view.facing.y   // the middle of the view here
         var across = fraction(Float(index &* 0x9E3779B9) / 4294967296 + 0.05 * share(id, seed, 2) + share(lap, seed, 3))
         across = fraction(across - (view.sideways + middle) / (2 * view.halfWidth))
-        let spot = SIMD2((across * 2 - 1) * view.halfWidth + middle, ahead)
+        return RainColumn(place: SIMD2((across * 2 - 1) * view.halfWidth + middle, ahead), id: id)
+    }
+
+    private func add(_ column: RainColumn, view: RainView, to found: inout [RainStretch]) {
+        // Fade in from the distance, and fade out before a column fills the screen.
+        let id = column.id, spot = column.place, along = spot.y / view.depth
+        let isAgent = share(id, seed, 8) < 0.033
+        let light = min((isAgent ? 2.2 : 1.5) * pow(max(1 - along, 0), 1.3), 1) * step(along, from: 0.03, to: 0.10)
+        guard light > 0 else { return }
         guard !isCleared(spot, view), let heights = visibleHeights(at: spot, view) else { return }
+
+        // Columns within Smith's reach turn gold, each at a slightly different moment.
+        let from = spot - SIMD2(view.takeover.x, view.takeover.y)
+        let away = (from.x * from.x + from.y * from.y).squareRoot() * (0.75 + 0.5 * share(id, seed, 9))
+        let taken = 1 - step(away / max(view.takeover.z, 0.001), from: 0.8, to: 1)
+        let gold = isAgent ? 1 : taken * view.takeover.w
 
         // The rows in view, and one more at each end for the corners of a leaning column.
         let aspect = Float(glyphAspect)
@@ -86,7 +127,7 @@ struct Rain {
             while Float(leading + 1) > first {
                 found.append(RainStretch(
                     place: spot, rows: SIMD2(min(Float(leading + 1), last), max(Float(leading - rows + 1), first)),
-                    trail: trail, front: front, cycle: cycle, light: light, isAccent: isAccent ? 1 : 0,
+                    trail: trail, front: front, cycle: cycle, light: light, gold: gold,
                     id: id, drop: UInt32(i)))
                 leading -= cycle[i]
             }

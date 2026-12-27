@@ -1,10 +1,10 @@
 import CSystem
 import Foundation
 
-// Usage: coderain                      flies in a window until a key is pressed or it is closed
+// Usage: coderain [scene]              flies in a window until a key is pressed or it is closed
 //        coderain --pictures <folder> [scene]  saves a few pictures without showing anything
 //        coderain --speed [scene]      measures the drawing speed for 20 seconds without showing anything
-// The scene is a corridor, the street, the clock or the comet. Without it, corridors come at random.
+// The scene is a corridor, the street, the clock, a message, what explodes, or bullets, over and over. Without it, everything comes at random.
 func run() throws {
     let arguments = CommandLine.arguments
     let mode = arguments.dropFirst().first
@@ -12,9 +12,9 @@ func run() throws {
     let testsSpeed = mode == "--speed"
     let rest = arguments.dropFirst(folder != nil ? 3 : testsSpeed ? 2 : 1)
     let only = rest.first.flatMap { name in Scene.all.first { $0.name == name }?.scene }
-    guard rest.count == (only == nil ? 0 : 1), only == nil || folder != nil || testsSpeed else {
+    guard rest.count == (only == nil ? 0 : 1) else {
         let kinds = Scene.all.map(\.name).joined(separator: ", ")
-        throw Failure("Usage: coderain [--pictures <folder> [scene] | --speed [scene]]\nScenes: \(kinds)")
+        throw Failure("Usage: coderain [scene] | --pictures <folder> [scene] | --speed [scene]\nScenes: \(kinds)")
     }
 
     func check(_ worked: Bool, _ what: String) throws {
@@ -35,7 +35,7 @@ func run() throws {
 
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
-    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : 3, only: only)
+    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : folder != nil ? 3 : .random(in: 5...15), only: only)
     print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
     if let folder = folder { return try savePictures(with: &renderer, to: folder, of: only) }
     if testsSpeed { return try measureSpeed(of: &renderer, in: only) }
@@ -69,12 +69,13 @@ func savePictures(with renderer: inout Renderer, to folder: URL, of scene: Scene
     try drawOffScreen(width: width, height: height)
 
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    // When to take each one: the age of a clock or comet, or how far past the start of a corridor in column widths.
+    // When to take each one: the age of a clock or message, how long since an explosion or a shot, or how far past the start of a corridor in column widths.
     let marks: [Double], isShow: Bool
     switch scene {
     case .clock?: (marks, isShow) = ([1.2, 1.7, 2.5, 5, 6.6, 7.2], true)
-    case .comet?: (marks, isShow) = ([1.4, 1.8, 2.2, 2.6, 3, 4], true)
-    case .clockHit?: (marks, isShow) = ([2.8, 4.4, 5, 5.6, 6.2, 7], true)
+    case .message?: (marks, isShow) = ([0.5, 1, 1.5, 2, 2.5, 3], true)
+    case .box?, .ball?, .duel?, .explosions?: (marks, isShow) = ([-1, -0.1, 0.1, 0.3, 0.8, 1.6], true)
+    case .bullet?, .bulletBox?, .bulletBall?, .bulletClock?, .bullets?: (marks, isShow) = ([1, 1.4, 1.8, 2.2, 3, 4], true)
     default: (marks, isShow) = ([-60, -25, 5, 30, 55, 80], false)
     }
     for (index, mark) in marks.enumerated() {
@@ -97,7 +98,7 @@ func savePictures(with renderer: inout Renderer, to folder: URL, of scene: Scene
 func measureSpeed(of renderer: inout Renderer, in scene: Scene?) throws {
     let isShow: Bool
     switch scene {
-    case .clock?, .comet?, .clockHit?: isShow = true
+    case .clock?, .message?, .box?, .ball?, .duel?, .explosions?, .bullet?, .bulletBox?, .bulletBall?, .bulletClock?, .bullets?: isShow = true
     default: isShow = false
     }
     let width = 1920, height = 1080

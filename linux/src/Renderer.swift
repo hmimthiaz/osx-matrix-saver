@@ -77,10 +77,19 @@ private final class BuiltStructure {
 
 // Something to check on its own.
 enum Scene {
-    case corridor(Structure.Kind), clock, comet, clockHit
+    case corridor(Structure.Kind), clock, message, box, ball, duel, explosions
+    case bullet, bulletBox, bulletBall, bulletClock, bullets   // the last one is a mixture
 
     static let all: [(name: String, scene: Scene)] = Structure.Kind.allCases.map { ("\($0)", .corridor($0)) }
-        + [("clock", .clock), ("comet", .comet), ("clockHit", .clockHit)]
+        + [("clock", .clock), ("message", .message), ("box", .box), ("ball", .ball), ("duel", .duel), ("explosions", .explosions), ("bullet", .bullet), ("bulletBox", .bulletBox),
+           ("bulletBall", .bulletBall), ("bulletClock", .bulletClock), ("bullets", .bullets)]
+
+    var hasBullets: Bool {
+        switch self {
+        case .bullet, .bulletBox, .bulletBall, .bulletClock, .bullets: return true
+        default: return false
+        }
+    }
 }
 
 // Flies through the rain and draws it into the current OpenGL ES context, which needs a depth buffer.
@@ -88,26 +97,38 @@ struct Renderer {
     private static let viewSlope = 0.577   // half the screen height per unit of distance: 60 degrees
 
     private let settings: Settings
-    private let rain, walls, floor, hiding, screen: Program
-    private let onScreen: (array: GLuint, buffer: GLuint)    // the clock and the comet, filled again for each frame
+    private let rain, walls, floor, hiding, screen, surprise, debris, bullet: Program
+    private let onScreen: (array: GLuint, buffer: GLuint)    // the clock or a message, filled again for each frame
+    private let unfilled: GLuint                             // for characters that the graphics chip places by itself
+    private let struckColumns: (array: GLuint, buffer: GLuint)   // columns a bullet could hit, filled for each frame
     private let stretches: (array: GLuint, buffer: GLuint)   // the rain in view, filled again for each frame
-    private let glyphCount: Int
     private var path = CameraPath()
     private let places = Rain(seed: .random(in: 0..<100_000))
     private var progress = Progress()
-    private var time = 0.0             // slows down for a comet
-    private var now = 0.0              // does not
+    private var time = 0.0             // slows down in bullet time and for a bullet, and waits while a message is typed
+    private var now = 0.0              // does neither
+    private var quietUntil = 0.0       // only plain rain until then, so that things do not pile up
     private var built: BuiltStructure?
     private var nextStructure: Double
     private var lastStructure: Structure.Kind?
     private let only: Scene?
-    private var clock: Clock?
-    private var comet: Comet?
-    private var nextClock = Double.random(in: 15...35)
-    private var nextComet = Double.random(in: 120...300)   // sooner than later ones, as many runs are short
+    private var show: (begun: Double, act: Show)?
+    private var nextShow = Double.random(in: 15...35)
+    private var surprises: [Surprise] = []
+    private var nextSurprise = Double.random(in: 8...25)
+    private var bulletTime: BulletTime?
+    private var takeover: Takeover?
+    private var sight: Shot.Sight?            // a bullet crossing the view
+    private var camera: CameraView?
+    private var nextShot: Double
+    private var targetAppeared: Double?       // when something appeared for the next bullet to hit
+    private static let targetTime = 2.6       // how long before the bullet it appears
 
-    // Seconds since the clock or the comet began.
-    var age: Double? { (clock?.begun ?? comet?.begun).map { now - $0 } }
+    // Seconds since the clock or the message began, or since the explosion or the shot.
+    var age: Double? {
+        if only?.hasBullets == true { return shotAge }
+        return show.map { now - $0.begun } ?? surprises.first.map { time - $0.born - $0.fuse }
+    }
 
     // How far the camera is past the start of the corridor, in column widths, and how long that is.
     private(set) var corridor: (passed: Double, length: Double)?
@@ -117,15 +138,26 @@ struct Renderer {
         self.settings = settings
         self.only = only
         nextStructure = firstCorridor
+        switch only {
+        case nil: nextShot = .random(in: 120...300)   // sooner than later ones, as many runs are short
+        case let scene?: nextShot = scene.hasBullets ? 2 : .infinity
+        }
         rain = try Program(Shaders.rainVertex, Shaders.rainFragment)
         walls = try Program(Shaders.wallVertex, Shaders.wallFragment)
         floor = try Program(Shaders.floorVertex, Shaders.floorFragment)
         hiding = try Program(Shaders.hidingVertex, Shaders.hidingFragment)
         screen = try Program(Shaders.screenVertex, Shaders.screenFragment)
-        glyphCount = try Self.loadGlyphs(glyphs)
+        surprise = try Program(Shaders.surpriseVertex, Shaders.surpriseFragment)
+        debris = try Program(Shaders.debrisVertex, Shaders.surpriseFragment)
+        bullet = try Program(Shaders.bulletVertex, Shaders.surpriseFragment)
+        try Self.loadGlyphs(glyphs)
 
+        var array: GLuint = 0
+        glGenVertexArrays(1, &array)
+        unfilled = array
         stretches = Self.makeStretches()
         onScreen = Self.makeOnScreen()
+        struckColumns = Self.makeStruckColumns()
         // Light adds up, so everything can be drawn in any order without sorting.
         glEnable(GLenum(GL_BLEND))
         glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE))
@@ -135,27 +167,38 @@ struct Renderer {
     mutating func draw(elapsed: Double, width: Int, height: Int, scale: Double) {
         let step = min(max(elapsed, 0), 0.25)   // after a pause, carry on from where we were
         now += step
-        time += step * (comet.map { $0.rate(at: now - $0.begun) } ?? 1)
+        time += step * (bulletTime?.clockRate(at: now) ?? 1) * (show.map { $0.act.clockRate(at: now - $0.begun) } ?? 1)
+            * (sight.map { $0.shot.clockRate(at: now - $0.begun) } ?? 1)
+        updateShow()
         // The usual drift in speed would rush the bends, so it stops a while before they begin.
         let isNear = built.map { $0.structure.forward - progress.flown / CameraPath.secondsPerDepth < 0.5 } ?? false
-        progress.advance(to: time, along: path, settings: settings, isSteady: isNear, flight: 1)
+        progress.advance(to: time, along: path, settings: settings, isSteady: isNear,
+                         flight: sight.map { $0.shot.flight(at: now - $0.begun) / $0.shot.clockRate(at: now - $0.begun) } ?? 1)
         let aspect = Double(width) / Double(height)
         let focal = Double(height) / 2 / Self.viewSlope
         let normalDistance = focal / (settings.cellWidth * scale)   // where characters appear at their set size
         let depth = normalDistance * 3
-        updateShows(aspect: aspect)
         updateStructure(depth: depth)
+        let reach = SIMD2(Self.viewSlope * aspect, Self.viewSlope)
+        updateShot(in: CGRect(x: 0, y: 0, width: Double(width) / scale, height: Double(height) / scale), reach: reach)
+        updateSurprises(reach: reach)
         let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
-        let view = CameraView(pose: pose, flown: progress.flown, bulletTime: nil, now: time)
+        let view = CameraView(pose: pose, flown: progress.flown, bulletTime: bulletTime, now: now)
+        camera = view
+        let (fallen, rainSpeed, moment) = (progress.fallen, settings.rainSpeed, now)
+        sight?.follow(view, fallen: fallen, rainSpeed: rainSpeed, now: moment)
+        let shot = sight?.uniforms(from: view, viewSlope: Self.viewSlope, depth: Float(depth), rainSpeed: settings.rainSpeed, now: now)
+            ?? ShotUniforms()
         corridor = built.map { ((view.forward - $0.structure.forward) * depth, $0.structure.length) }
         // Wide enough for the camera's turns. The limit keeps this sensible on ultrawide screens.
         let turned = BulletTime.widestSwing
         let halfWidth = depth * (tan(min(atan(Self.viewSlope * aspect) + turned, 1.36)) - tan(turned) + 0.25)
         glViewport(0, 0, GLsizei(width), GLsizei(height))
-        glClearColor(settings.backdrop.x, settings.backdrop.y, settings.backdrop.z, 1)
+        glClearColor(0, 0, 0, 1)
         glDepthMask(GLboolean(GL_TRUE))
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT) | GLbitfield(GL_DEPTH_BUFFER_BIT))
 
+        let fade = min(time / 1.5, 1) * (show.map { $0.act.rainLevel(at: now - $0.begun) } ?? 1)
         let camera = Self.cameraMatrix(view, focal: focal, width: width, height: height, near: normalDistance * 0.05)
         let origin = built?.structure.origin(from: view) ?? SIMD3(0, Float(-view.height * depth), 0)
         func use(_ program: Program) {
@@ -163,14 +206,13 @@ struct Renderer {
             glUniformMatrix4fv(program.place("camera"), 1, GLboolean(GL_FALSE), camera)
             glUniform3f(program.place("origin"), origin.x, origin.y, origin.z)
             glUniform3f(program.place("trailColour"), settings.trail.x, settings.trail.y, settings.trail.z)
-            glUniform3f(program.place("accent"), settings.accent.x, settings.accent.y, settings.accent.z)
             glUniform2f(program.place("facing"), sin(view.yaw), cos(view.yaw))
             glUniform1f(program.place("depth"), Float(depth))
             glUniform1f(program.place("fallen"), Float(progress.fallen))
             glUniform1f(program.place("time"), Float(time))
-            glUniform1f(program.place("fade"), Float(min(time / 1.5, 1)))
+            glUniform1f(program.place("fade"), Float(fade))
             glUniform1ui(program.place("seed"), places.seed)
-            glUniform1ui(program.place("glyphs"), GLuint(glyphCount))
+            glUniform1ui(program.place("glyphs"), GLuint(Glyphs.rain.count))
         }
 
         // Surfaces first, so that they hide what is behind them. Characters never hide each other.
@@ -185,21 +227,45 @@ struct Renderer {
         glDepthMask(GLboolean(GL_FALSE))
 
         use(rain)
-        if let clock = clock { glUniform1f(rain.place("fade"), Float(min(time / 1.5, 1) * clock.rainLevel(at: now - clock.begun))) }
-        let lit = places.stretches(in: RainView(
+        set(shot, in: rain)
+        let rainView = RainView(
             camera: camera, facing: [sin(view.yaw), cos(view.yaw)], depth: Float(depth), halfWidth: Float(halfWidth),
             sideways: Float(view.sideways * depth), rise: origin.y, forward: view.forward, fallen: Float(progress.fallen),
             gap: built?.structure.gap(from: view) ?? .zero, clearWidth: Float(Structure.clearWidth),
-            centre: origin.x, centres: built?.structure.centres ?? []))
+            centre: origin.x, takeover: takeover.map {
+                SIMD4(Float(($0.sideways - view.sideways) * depth), Float(($0.forward - view.forward) * depth),
+                      Float($0.reach(at: time) * depth), Float($0.strength(at: time)))
+            } ?? .zero, centres: built?.structure.centres ?? [])
+        let lit = places.stretches(in: rainView)
         glBindVertexArray(stretches.array)
         glBindBuffer(GLenum(GL_ARRAY_BUFFER), stretches.buffer)
         lit.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
         glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(lit.count))
 
-        let shown = (clock?.glyphs(now: now, aspect: aspect) ?? []) + (comet?.glyphs(now: now) ?? [])
-        if !shown.isEmpty {
+        if let sight = sight {
+            let struck = places.struckColumns(in: rainView, by: shot, debrisClock: { Float(sight.shot.debrisClock(at: Double($0))) },
+                                              edge: Float(Self.viewSlope * aspect + turned))
+            use(debris)
+            set(shot, in: debris)
+            glBindVertexArray(struckColumns.array)
+            glBindBuffer(GLenum(GL_ARRAY_BUFFER), struckColumns.buffer)
+            struck.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+            glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(struck.count * Shot.rowsPerColumn))
+            use(bullet)
+            set(shot, in: bullet)
+            glBindVertexArray(unfilled)
+            glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(Shot.bulletCharacters))
+        }
+
+        if !surprises.isEmpty {
+            use(surprise)
+            glBindVertexArray(unfilled)
+            for it in surprises { draw(it, from: view, depth: depth) }
+        }
+
+        if let show = show {
+            let shown = show.act.characters(at: now - show.begun, aspect: aspect)
             use(screen)
-            glUniform1f(screen.place("aspect"), Float(aspect))
             glBindVertexArray(onScreen.array)
             glBindBuffer(GLenum(GL_ARRAY_BUFFER), onScreen.buffer)
             shown.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
@@ -216,32 +282,198 @@ struct Renderer {
         glDrawArrays(GLenum(GL_TRIANGLE_STRIP), 0, GLsizei(built.structure.floor.count))
     }
 
-    // The clock and the comet come in open rain only. Half the comets are aimed at a clock.
-    private mutating func updateShows(aspect: Double) {
-        if let current = comet, now - current.begun > current.length { comet = nil }
-        if let current = clock, now - current.begun > current.length {
-            clock = nil
-            if comet == nil { nextStructure = max(nextStructure, time + 2) }
+    // Now and then the rain gives way to a typed message or the time.
+    private mutating func updateShow() {
+        if let current = show, now - current.begun > current.act.length {
+            show = nil
+            rest(for: 2...5)
         }
-        guard clock == nil, comet == nil, built == nil else { return }
-        var isComet = now >= nextComet, isAimed = Bool.random(), isClock = now >= nextClock
+        var isDue = now >= nextShow, isMessage = Bool.random()
         switch only {
-        case .corridor?: return
-        case .clock?: (isComet, isClock) = (false, now > 2)
-        case .comet?: (isComet, isAimed) = (now > 2, false)
-        case .clockHit?: (isComet, isAimed) = (now > 2, true)
+        case .corridor?, .box?, .ball?, .duel?, .explosions?: return
+        case .bullet?, .bulletBox?, .bulletBall?, .bulletClock?, .bullets?: return
+        case .clock?: (isDue, isMessage) = (now > 2, false)
+        case .message?: (isDue, isMessage) = (now > 2, true)
         case nil: break
         }
-        if isComet {
-            let new = Comet(begun: now + (isAimed ? 3 : 0), aspect: aspect, through: isAimed ? [0, .random(in: -0.15...0.15)] : nil)
-            comet = new
-            if isAimed { clock = Clock(begun: now, colour: settings.trail, hit: new) }
-            nextComet = now + .random(in: 600...900)
-            nextClock = max(nextClock, now + 20)
-        } else if isClock {
-            clock = Clock(begun: now, colour: settings.trail)
-            nextClock = now + .random(in: 45...120)
+        guard isDue, !isShotDue, !isQuiet, show == nil, surprises.isEmpty, bulletTime == nil, sight == nil, built == nil else { return }
+        let act: Show = isMessage ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
+        show = (now, act)
+        nextShow = now + act.length + .random(in: 45...120)
+    }
+
+    private var isQuiet: Bool { now < quietUntil }
+
+    private mutating func rest(for seconds: ClosedRange<Double>) {
+        quietUntil = max(quietUntil, now + .random(in: seconds))
+    }
+
+    // Now and then a box or a ball appears, and explodes.
+    private mutating func updateSurprises(reach: SIMD2<Double>) {
+        if !surprises.isEmpty {
+            let (moment, shotAge) = (time, self.shotAge)
+            surprises.removeAll { $0.isFinished(at: moment, shotAge: shotAge) }
+            if surprises.isEmpty { rest(for: 2...5) }
         }
+        if let current = bulletTime, now - current.begun > BulletTime.length { bulletTime = nil }
+        if let current = takeover, time - current.born > Takeover.length { takeover = nil }
+        for i in surprises.indices where !surprises[i].hasExploded && time - surprises[i].born >= surprises[i].fuse {
+            surprises[i].hasExploded = true
+            explode(surprises[i])
+        }
+
+        var isDue = time >= nextSurprise, isDuel = Int.random(in: 0..<6) == 0
+        var slowsTime = isDuel || Int.random(in: 0..<3) == 0, kind = Surprise.Kind.allCases.randomElement()!
+        switch only {
+        case .box?: (isDue, isDuel, slowsTime, kind) = (now > 2, false, false, .neo)
+        case .ball?: (isDue, isDuel, slowsTime, kind) = (now > 2, false, false, .smith)
+        case .duel?: (isDue, isDuel, slowsTime) = (now > 2, true, true)
+        case .explosions?: isDue = now > 2 && bulletTime == nil && takeover == nil   // each one to its end
+        case nil: break
+        default: return
+        }
+        guard isDue, !isShotDue, !isQuiet, surprises.isEmpty, built == nil, sight == nil, show == nil else { return }
+        nextSurprise = time + .random(in: 25...90)
+
+        let fuse = Double.random(in: 2.5...6)
+        func make(_ kind: Surprise.Kind, across: Double) -> Surprise {
+            Surprise(kind, across: across, fuse: fuse, slowsTime: slowsTime, at: time, flown: progress.flown, along: path,
+                     flySpeed: settings.flySpeed, reach: reach)
+        }
+        if isDuel {
+            // A duel: both at once, on opposite sides.
+            let side = Bool.random() ? 1.0 : -1.0
+            surprises = [make(.neo, across: side * .random(in: 0.25...0.6)), make(.smith, across: -side * .random(in: 0.25...0.6))]
+        } else {
+            surprises = [make(kind, across: .random(in: -0.65...0.65))]
+        }
+    }
+
+    private mutating func explode(_ it: Surprise) {
+        if it.kind == .smith { takeover = Takeover(born: time, forward: it.forward, sideways: it.sideways) }
+        if it.slowsTime, bulletTime == nil {
+            // Swing back across the path's own turn, so the view never turns too far.
+            let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
+            bulletTime = BulletTime(begun: now, forward: it.forward, sideways: it.sideways, direction: pose.yaw > 0 ? -1 : 1)
+        }
+    }
+
+    private var shotAge: Double? { sight.map { now - $0.begun } }
+
+    // Nothing else starts once a bullet is due, so that the view soon clears for it.
+    private var isShotDue: Bool { now >= nextShot }
+
+    private var isOpenRain: Bool {
+        surprises.isEmpty && bulletTime == nil && takeover == nil && show == nil && built == nil && sight == nil && !isQuiet
+    }
+
+    private mutating func updateShot(in frame: CGRect, reach: SIMD2<Double>) {
+        if let current = sight, now - current.begun > current.shot.length {
+            sight = nil
+            clearTarget()   // in case the bullet never reached it
+            rest(for: 2...5)
+        }
+        if let appeared = targetAppeared, now - appeared > 30 { clearTarget() }
+        if isShotDue { fireShot(across: frame, reach: reach) }
+        guard let shot = sight?.shot, let age = shotAge, let frame = sight?.frame else { return }
+
+        if let show = show, let clock = show.act as? ClockFace, clock.hit == nil, age >= Shot.aims {
+            var aimed = shot
+            let middle = SIMD2(Double(frame.midX), Double(frame.midY))
+            aimed.aim(at: middle + SIMD2(Double(frame.width) * .random(in: -0.15...0.15), Double(frame.height) * .random(in: -0.06...0.06)),
+                      away: aimed.away, isGold: true)
+            sight?.shot = aimed
+            clock.hit = ClockFace.Hit(shot: aimed, fired: now - age - show.begun, frame: frame)
+        }
+
+        // A bullet meant for a box or a ball.
+        guard let camera = camera, let target = surprises.firstIndex(where: { !$0.hasExploded }) else { return }
+        if let strikes = shot.strikes {
+            guard age >= strikes else { return }
+            surprises[target].strike(by: shot, at: time, facing: Double(camera.yaw))
+            explode(surprises[target])
+        } else if age >= Shot.aims {
+            let it = surprises[target]
+            let place = camera.place(of: SIMD3(it.sideways, it.height, it.forward))
+            guard place.z > 0.03 else { return clearTarget() }   // too close to hit
+            let points = Double(frame.height) / 2 / Self.viewSlope
+            var aimed = shot
+            aimed.aim(at: SIMD2(Double(frame.midX), Double(frame.midY)) + SIMD2(place.x, place.y) / place.z * points, away: place.z,
+                      isGold: it.kind == .neo)   // so it stands out from what it hits
+            sight?.shot = aimed
+        }
+    }
+
+    // Now and then something for the bullet to hit appears first.
+    private mutating func fireShot(across frame: CGRect, reach: SIMD2<Double>) {
+        if let appeared = targetAppeared {
+            guard now - appeared >= Self.targetTime else { return }
+            targetAppeared = nil
+        } else {
+            guard isOpenRain else { return }
+            if addTarget(reach: reach) { return }
+        }
+        guard let shot = Shot(across: [frame], viewSlope: Self.viewSlope) else { return }
+        sight = Shot.Sight(shot, begun: now, frame: frame)
+        nextShot = now + (only == nil ? .random(in: 600...900) : 1)
+    }
+
+    private mutating func clearTarget() {
+        targetAppeared = nil
+        surprises.removeAll { !$0.hasExploded && $0.fuse == Surprise.waits }
+        if let clock = show?.act as? ClockFace, clock.length == .infinity { show = nil }
+    }
+
+    private mutating func addTarget(reach: SIMD2<Double>) -> Bool {
+        var isAimed = Int.random(in: 0..<3) == 0, isClock = Int.random(in: 0..<3) == 0, kind = Surprise.Kind.allCases.randomElement()!
+        switch only {
+        case .bullet?: isAimed = false
+        case .bulletBox?: (isAimed, isClock, kind) = (true, false, .neo)
+        case .bulletBall?: (isAimed, isClock, kind) = (true, false, .smith)
+        case .bulletClock?: (isAimed, isClock) = (true, true)
+        default: break
+        }
+        guard isAimed else { return false }
+        targetAppeared = now
+        if isClock {
+            show = (now, ClockFace(waits: true))
+            nextShow = now + 20 + .random(in: 45...120)
+        } else {
+            surprises = [Surprise(kind, across: .random(in: -0.5...0.5), fuse: Self.targetTime + 0.5, waits: true, slowsTime: false,
+                                  at: time, flown: progress.flown, along: path, flySpeed: settings.flySpeed, reach: reach)]
+        }
+        return true
+    }
+
+    private func set(_ shot: ShotUniforms, in program: Program) {
+        glUniform2f(program.place("shot.origin"), shot.origin.x, shot.origin.y)
+        glUniform2f(program.place("shot.facing"), shot.facing.x, shot.facing.y)
+        for (name, value) in [("start", shot.start), ("speed", shot.speed), ("height", shot.height), ("tilt", shot.tilt),
+                              ("away", shot.away), ("size", shot.size), ("gap", shot.gap), ("force", shot.force),
+                              ("release", shot.release), ("age", shot.age), ("fallen", shot.fallen), ("fallRate", shot.fallRate)] {
+            glUniform1f(program.place("shot." + name), value)
+        }
+        glUniform1i(program.place("shot.isGold"), GLint(shot.isGold))
+        glUniform1ui(program.place("shot.seed"), shot.seed)
+    }
+
+    private func draw(_ it: Surprise, from view: CameraView, depth: Double) {
+        func set(_ name: String, _ value: SIMD3<Float>) { glUniform3f(surprise.place(name), value.x, value.y, value.z) }
+        func set(_ name: String, _ value: Double) { glUniform1f(surprise.place(name), Float(value)) }
+        func set(_ name: String, _ value: UInt32) { glUniform1ui(surprise.place(name), value) }
+        set("centre", SIMD3<Float>(SIMD3(it.sideways - view.sideways, it.height, it.forward - view.forward) * depth))
+        set("axis", it.axis)
+        set("push", SIMD3<Float>(it.push * depth))
+        set("age", it.age(at: time, shotAge: shotAge))
+        set("fuse", it.fuse)
+        set("spin", it.spin)
+        set("force", it.force)
+        set("squeeze", it.isStruck ? 0 : 0.3)
+        glUniform1i(surprise.place("isBall"), it.kind == .smith ? 1 : 0)
+        set("sideCount", UInt32(it.side))
+        set("count", UInt32(it.count))
+        set("surpriseSeed", it.seed)
+        glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(it.count))
     }
 
     // Now and then the rain ahead lines up into something to fly through.
@@ -251,10 +483,11 @@ struct Renderer {
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
             if isPassed || current.depth != depth {
                 built = nil
-                nextStructure = time + .random(in: 90...180)   // as on the Mac
+                rest(for: 4...9)
+                nextStructure = time + .random(in: 90...180)
             }
         }
-        guard built == nil, clock == nil, comet == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
+        guard built == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, sight == nil, show == nil, !isShotDue, !isQuiet, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
         let kind: Structure.Kind
         switch only {
         case .corridor(let chosen)?: kind = chosen
@@ -295,18 +528,33 @@ struct Renderer {
         glGenBuffers(1, &buffer)
         glBindVertexArray(array)
         glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
-        let size = GLsizei(MemoryLayout<ScreenGlyph>.stride)
-        func at(_ part: PartialKeyPath<ScreenGlyph>) -> UnsafeRawPointer? {
-            UnsafeRawPointer(bitPattern: MemoryLayout<ScreenGlyph>.offset(of: part)!)
+        let size = GLsizei(MemoryLayout<ScreenCharacter>.stride)
+        func at(_ part: PartialKeyPath<ScreenCharacter>) -> UnsafeRawPointer? {
+            UnsafeRawPointer(bitPattern: MemoryLayout<ScreenCharacter>.offset(of: part)!)
         }
         glVertexAttribPointer(0, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.centre))
         glVertexAttribPointer(1, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.size))
-        glVertexAttribPointer(2, 4, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.colour))
-        glVertexAttribPointer(3, 1, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.angle))
-        glVertexAttribIPointer(4, 1, GLenum(GL_UNSIGNED_INT), size, at(\.id))
-        for slot in 0..<GLuint(5) {
+        glVertexAttribIPointer(2, 1, GLenum(GL_UNSIGNED_INT), size, at(\.glyph))
+        glVertexAttribPointer(3, 4, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.light))   // up to the angle
+        for slot in 0..<GLuint(4) {
             glEnableVertexAttribArray(slot)
             glVertexAttribDivisor(slot, 1)
+        }
+        return (array, buffer)
+    }
+
+    private static func makeStruckColumns() -> (array: GLuint, buffer: GLuint) {
+        var array: GLuint = 0, buffer: GLuint = 0
+        glGenVertexArrays(1, &array)
+        glGenBuffers(1, &buffer)
+        glBindVertexArray(array)
+        glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
+        let size = GLsizei(MemoryLayout<RainColumn>.stride)
+        glVertexAttribPointer(0, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, nil)
+        glVertexAttribIPointer(1, 1, GLenum(GL_UNSIGNED_INT), size, UnsafeRawPointer(bitPattern: MemoryLayout<RainColumn>.offset(of: \.id)!))
+        for slot in 0..<GLuint(2) {
+            glEnableVertexAttribArray(slot)
+            glVertexAttribDivisor(slot, GLuint(Shot.rowsPerColumn))   // one for all the rows of a column
         }
         return (array, buffer)
     }
@@ -352,11 +600,11 @@ struct Renderer {
     }
 
     // Reads the picture from make-glyphs.py into a texture array, one slice per character.
-    private static func loadGlyphs(_ file: URL) throws -> Int {
+    private static func loadGlyphs(_ file: URL) throws {
         guard let data = try? Data(contentsOf: file) else { throw Failure("Cannot read \(file.path)") }
         let size = glyphWidth * glyphHeight, count = data.count / size
         let header = "P5\n\(glyphWidth) \(glyphHeight * count)\n255\n"
-        guard count > 0, data.count == header.utf8.count + size * count, data.starts(with: Array(header.utf8)) else {
+        guard count == Glyphs.rain.count + Glyphs.text.count, data.count == header.utf8.count + size * count, data.starts(with: Array(header.utf8)) else {
             throw Failure("\(file.path) is not a picture of characters")
         }
         var texture: GLuint = 0
@@ -373,6 +621,5 @@ struct Renderer {
         glTexParameteri(kind, GLenum(GL_TEXTURE_MAG_FILTER), GL_LINEAR)
         glTexParameteri(kind, GLenum(GL_TEXTURE_WRAP_S), GL_CLAMP_TO_EDGE)
         glTexParameteri(kind, GLenum(GL_TEXTURE_WRAP_T), GL_CLAMP_TO_EDGE)
-        return count
     }
 }

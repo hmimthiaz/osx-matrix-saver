@@ -1,4 +1,20 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import Foundation
+#endif
+
+// One character drawn flat on the screen. Must match the ScreenCharacter struct in the shader.
+// Positions and sizes run from -1 to 1 across the screen.
+struct ScreenCharacter {
+    var centre: SIMD2<Float>
+    var size: SIMD2<Float>
+    var glyph: UInt32
+    var light: Float
+    var white: Float      // 0 for the rain colour, 1 for almost white
+    var mirrored: Float
+    var angle: Float = 0
+}
 
 // Something that takes over the screen for a while. Times are in real seconds.
 protocol Show {
@@ -195,30 +211,9 @@ final class ClockFace: Show {
                 Float(gone * (chance(key, 105) - 0.5) * 12 * shot.force))
     }
 
-    // Draws the time at one pixel per character and keeps the pixels that are lit.
     private func drawFace(_ time: String) {
         text = time
-        cells = []
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 23, weight: .bold)
-        let label = NSAttributedString(string: time, attributes: [.font: font, .foregroundColor: NSColor.white])
-        let stretch = 1.25   // characters are taller than they are wide
-        columns = Int((label.size().width * stretch).rounded(.up))
-        guard let context = CGContext(
-                data: nil, width: columns, height: Self.rows, bitsPerComponent: 8, bytesPerRow: columns,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
-              let data = context.data else { return }
-        context.scaleBy(x: stretch, y: 1)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        label.draw(at: NSPoint(x: 0, y: 1 + font.descender))
-        NSGraphicsContext.restoreGraphicsState()
-
-        let pixels = data.bindMemory(to: UInt8.self, capacity: columns * Self.rows)
-        for row in 0..<Self.rows {
-            for column in 0..<columns where pixels[row * columns + column] > 110 {
-                cells.append((column, row))
-            }
-        }
+        (columns, cells) = clockCells(for: time, rows: Self.rows)
     }
 
     // A fixed random number from 0 up to 1 for each character.
@@ -229,3 +224,29 @@ final class ClockFace: Show {
         return Double((x ^ (x >> 31)) >> 11) / 9007199254740992
     }
 }
+
+#if canImport(AppKit)
+// Draws the time at one pixel per character and keeps the pixels that are lit.
+private func clockCells(for time: String, rows: Int) -> (columns: Int, lit: [(column: Int, row: Int)]) {
+    let font = NSFont.monospacedDigitSystemFont(ofSize: 23, weight: .bold)
+    let label = NSAttributedString(string: time, attributes: [.font: font, .foregroundColor: NSColor.white])
+    let stretch = 1.25   // characters are taller than they are wide
+    let columns = Int((label.size().width * stretch).rounded(.up))
+    guard let context = CGContext(
+            data: nil, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+          let data = context.data else { return (0, []) }
+    context.scaleBy(x: stretch, y: 1)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    label.draw(at: NSPoint(x: 0, y: 1 + font.descender))
+    NSGraphicsContext.restoreGraphicsState()
+
+    let pixels = data.bindMemory(to: UInt8.self, capacity: columns * rows)
+    var lit: [(column: Int, row: Int)] = []
+    for row in 0..<rows {
+        for column in 0..<columns where pixels[row * columns + column] > 110 { lit.append((column, row)) }
+    }
+    return (columns, lit)
+}
+#endif

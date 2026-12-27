@@ -2,8 +2,7 @@
 struct Settings {
     var flySpeed = 1.0
     var rainSpeed = 1.0
+    var greetsByName = false                           // the message can appear on a locked screen, so people opt in
     var cellWidth = 14.0                               // character width in points at a middle distance
-    var trail = SIMD3<Float>(0.10, 1.00, 0.35)          // the same green as the Mac version
-    var accent = SIMD3<Float>(1.00, 0.62, 0.20)        // amber, for a few columns
-    var backdrop = SIMD3<Float>(0.000, 0.008, 0.004)   // nearly black
+    var trail = SIMD3<Float>(0.10, 1.00, 0.352)         // the Mac version's hue of 0.38 and saturation of 0.9
 }
