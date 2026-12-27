@@ -53,6 +53,7 @@ extension Settings {
             "current": Settings(saved).values.merging(["wait": wait]) { $1 },
             "standard": Settings().values.merging(["wait": usualWait]) { $1 },
             "ranges": ranges.mapValues { [$0.lowerBound, $0.upperBound] },
+            "version": version,
             "surprises": Surprises.allCases.map(\.rawValue),
             "startsByItself": Idle.isOn, "canStartByItself": Idle.isSupported,
         ], options: .sortedKeys)

@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${OUT:-build/linux}"
 mkdir -p "$OUT"
+[ -w "${HOME:-/}" ] || export HOME=/tmp   # the compiler keeps files there, and Docker may run this as a user without a home
 python3 linux/make-glyphs.py "$OUT/glyphs.pgm"
 cp linux/options.py "$OUT/"
 swiftc -swift-version 5 -O -wmo -parse-as-library -module-name simd \

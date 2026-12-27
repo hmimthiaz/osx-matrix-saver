@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CodeRain Options
+Comment=Change how the rain looks and when it starts
+Exec=coderain --options
+Icon=coderain
+Categories=Settings;
+Keywords=screensaver;rain;code;

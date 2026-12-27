@@ -163,7 +163,10 @@ final class Renderer {
     // The first corridor starts to form after this many seconds.
     init(settings: Settings, glyphs: URL, firstCorridor: Double, only: Scene? = nil) throws {
         self.settings = settings
-        if only != nil { self.settings.surprises = .sometimes }   // or there would be nothing to see
+        if only != nil {   // or there would be nothing to see
+            self.settings.surprises = .sometimes
+            self.settings.flySpeed = max(settings.flySpeed, Self.slowestForStructures)
+        }
         self.only = only
         nextStructure = firstCorridor
         switch only {

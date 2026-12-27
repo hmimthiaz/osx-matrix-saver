@@ -1,6 +1,8 @@
 import CSystem
 import Foundation
 
+let version = "0.9.0"
+
 // Usage: coderain [scene]                       covers every display until a key is pressed or the mouse moves
 //        coderain --window [scene]              flies in a window instead
 //        coderain --on, --off                  starts by itself when the computer is left alone, or no longer does
@@ -18,6 +20,7 @@ func run() throws {
     case ("--off", 0): return try Idle.turnOff()
     case ("--idle", 0): return try Idle.watch(wait: nil)
     case ("--options", 0): return try openOptions()
+    case ("--version", 0): return print("CodeRain \(version)")
     case ("--settings", 0): return try FileHandle.standardOutput.write(Settings.describe())   // for the options window
     case ("--preview", 3): break
     case ("--idle", 1):
@@ -28,7 +31,7 @@ func run() throws {
     var folder: URL?
     if mode == "--pictures", !rest.isEmpty { folder = URL(fileURLWithPath: rest.removeFirst()) }
     let size = mode == "--preview" ? rest.compactMap { Int($0) }.filter { (1...4000).contains($0) } : []   // width, height and scale
-    if size.count == 3 { rest = [] }
+    if size.count == 3, rest.count == 3 { rest = [] }
     let only = rest.first.flatMap { name in Scene.all.first { $0.name == name }?.scene }
     let isKnown = ["", "--window", "--speed", "--preview"].contains(mode) || folder != nil
     guard isKnown, rest.count == (only == nil ? 0 : 1) else {
@@ -38,7 +41,7 @@ func run() throws {
     let isHidden = mode == "--speed" || mode == "--preview" || folder != nil
     if isHidden { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen") }
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")   // the focus is only ever on one display
-    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1")        // or the desktop would no longer lock
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1", SDL_HINT_OVERRIDE)   // or the desktop would no longer lock
     try check(SDL_Init(SDL_InitFlags(SDL_INIT_VIDEO)), "Cannot start the display")
     defer { SDL_Quit() }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 4)   // SDL_GL_CONTEXT_PROFILE_ES
@@ -49,8 +52,10 @@ func run() throws {
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
     func make(firstCorridor: Double) throws -> Renderer {
-        try Renderer(settings: Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
+        let isTest = folder != nil || mode == "--speed"   // the same for everyone, whatever their options
+        return try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
     }
+    if mode.isEmpty { Idle.announceRain() }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 
     guard let window = SDL_CreateWindow("CodeRain", 1280, 720, 0x2) else { return try check(false, "Cannot open a window") }   // OpenGL

@@ -128,7 +128,7 @@ build folder.
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
-| `linux/` | CodeRain, a Linux version that is not ready to use yet: it draws everything the Mac version does, on every display, but it has no installer yet. `coderain --options` opens the options, which need GTK 4. `coderain --on` makes it start by itself on GNOME when the computer has been left alone for 2 minutes, or as long as the options say. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Settings.swift`, `Structures.swift` and `Glyph.swift` |
+| `linux/` | CodeRain, a Linux version that is not released yet. It draws everything the Mac version does, on every display. `package.sh` makes a `.deb` for Ubuntu 22.04 or Debian 12 and later. `coderain --options` opens the options, which need GTK 4. `coderain --on` makes it start by itself on GNOME when the computer has been left alone for 2 minutes, or as long as the options say. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Settings.swift`, `Structures.swift` and `Glyph.swift` |
 
 ## How it works
 

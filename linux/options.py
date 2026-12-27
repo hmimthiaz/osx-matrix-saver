@@ -33,9 +33,11 @@ class Preview(Gtk.Picture):
     """CodeRain itself, drawing into this window."""
 
     def __init__(self, scale):
-        super().__init__(content_fit=Gtk.ContentFit.FILL, overflow=Gtk.Overflow.HIDDEN)
+        super().__init__(overflow=Gtk.Overflow.HIDDEN)
         self.set_size_request(WIDTH, HEIGHT)
         self.add_css_class("preview")
+        if hasattr(self, "set_content_fit"):   # new in GTK 4.8
+            self.set_content_fit(Gtk.ContentFit.FILL)
         self.size = (WIDTH * scale, HEIGHT * scale)
         self.process = subprocess.Popen([PROGRAM, "--preview", *map(str, self.size), str(scale)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -73,9 +75,14 @@ class Options(Gtk.ApplicationWindow):
         self.is_filling = False
         self.sliders = {}
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
-        self.set_child(box)
-        scale = max(monitor.get_scale_factor() for monitor in Gdk.Display.get_default().get_monitors())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20, margin_bottom=6, margin_start=20, margin_end=20)
+        monitors = list(Gdk.Display.get_default().get_monitors())
+        # On a low screen the options scroll, so that the buttons below them stay in view.
+        room = min(monitor.get_geometry().height for monitor in monitors) - 260
+        self.set_child(Gtk.Box(orientation=Gtk.Orientation.VERTICAL))
+        self.get_child().append(Gtk.ScrolledWindow(child=box, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                                   max_content_height=max(room, 200)))
+        scale = max(monitor.get_scale_factor() for monitor in monitors)
         self.preview = Preview(scale)
         box.append(self.preview)
         box.append(self.slider("Character size", "cellWidth", "Small", "Large"))
@@ -89,9 +96,10 @@ class Options(Gtk.ApplicationWindow):
         self.greets.connect("toggled", lambda button: self.set_value("greetsByName", button.get_active()))
         box.append(self.row("", self.greets))
         box.append(self.start())
-        box.append(self.buttons())
-        box.append(Gtk.Separator())
-        box.append(self.credits())
+        below = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=8, margin_bottom=20, margin_start=20, margin_end=20)
+        for part in (self.buttons(), Gtk.Separator(), self.credits()):
+            below.append(part)
+        self.get_child().append(below)
 
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", lambda _, key, *rest: key == Gdk.KEY_Escape and (self.close() or True))
@@ -183,10 +191,9 @@ class Options(Gtk.ApplicationWindow):
         row.append(ok)
         return row
 
-    @staticmethod
-    def credits():
+    def credits(self):
         row = Gtk.CenterBox()
-        maker = Gtk.Label(label='CodeRain by <a href="https://www.imthi.com/">Imthiaz Rafiq</a>', use_markup=True)
+        maker = Gtk.Label(label=f'CodeRain {self.known["version"]} by <a href="https://www.imthi.com/">Imthiaz Rafiq</a>', use_markup=True)
         code = Gtk.Label(label='<a href="https://github.com/hmimthiaz/osx-matrix-saver">View on GitHub</a>', use_markup=True)
         for label in (maker, code):
             label.add_css_class("caption")
@@ -246,17 +253,19 @@ class Options(Gtk.ApplicationWindow):
         return Gio.Settings.new(name).get_uint("idle-delay") / 60 if source and source.lookup(name, True) else 0
 
     def save(self):
+        problem = "The options could not be saved"
         try:
             SETTINGS.parent.mkdir(parents=True, exist_ok=True)
             new = SETTINGS.with_suffix(".new")
             new.write_text(json.dumps(self.settings, indent=2) + "\n")
             os.replace(new, SETTINGS)
             if self.starts.get_active() != self.known["startsByItself"]:
-                subprocess.run([PROGRAM, "--on" if self.starts.get_active() else "--off"], check=True, capture_output=True, text=True, timeout=10)
+                problem = "The other options are saved, but \"Start by itself\" could not be changed"
+                subprocess.run([PROGRAM, "--on" if self.starts.get_active() else "--off"], check=True, capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
             reason = (getattr(error, "stderr", None) or str(error)).strip()
             # Gtk.AlertDialog is newer than the GTK of Raspberry Pi OS.
-            message = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.CLOSE, text="The options could not be saved",
+            message = Gtk.MessageDialog(transient_for=self, modal=True, buttons=Gtk.ButtonsType.CLOSE, text=problem,
                                         secondary_text=reason)
             message.connect("response", lambda it, _: it.destroy())
             message.present()

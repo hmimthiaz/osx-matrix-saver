@@ -63,9 +63,10 @@ final class Screen {
     func draw(elapsed: Double) throws {
         var width: Int32 = 0, height: Int32 = 0
         SDL_GetWindowSizeInPixels(window, &width, &height)
-        guard width > 0, height > 0 else { return }
+        let scale = Double(SDL_GetWindowDisplayScale(window))   // 0 if its display has just gone
+        guard width > 0, height > 0, scale > 0 else { return }
         try check(SDL_GL_MakeCurrent(window, context), "Cannot draw on a display")
-        renderer?.draw(elapsed: elapsed, width: Int(width), height: Int(height), scale: Double(SDL_GetWindowDisplayScale(window)))
+        renderer?.draw(elapsed: elapsed, width: Int(width), height: Int(height), scale: scale)
         try check(SDL_GL_SwapWindow(window), "Cannot show the picture")
     }
 }
@@ -84,11 +85,16 @@ func fly(inWindow: Bool, make: () throws -> Renderer) throws {
     while try flyOnce(inWindow: inWindow, make: make) == .displaysChanged {}
 }
 
+// In nanoseconds. A little shorter than at 60 frames a second, so as not to miss a display that keeps time.
+private let shortestFrame: UInt64 = 13_300_000
+
 private enum Ending { case stopped, displaysChanged }
 
 private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Ending {
     var displays: [SDL_DisplayID?] = [nil]
     if !inWindow {
+        // Any change from here on starts again, even one while the windows open.
+        SDL_FlushEvents(SDL_EVENT_DISPLAY_ADDED.rawValue, SDL_EVENT_DISPLAY_MOVED.rawValue)
         var count: Int32 = 0
         guard let list = SDL_GetDisplays(&count), count > 0 else { throw Failure("There is no display") }
         displays = (0..<Int(count)).map { list[$0] }
@@ -98,7 +104,6 @@ private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Endi
     var screens: [Screen] = []
     for display in displays { screens.append(try Screen(covering: display, keepsTime: screens.isEmpty, make: make)) }
     Screen.introduce(screens)
-    SDL_FlushEvents(SDL_EVENT_DISPLAY_ADDED.rawValue, SDL_EVENT_DISPLAY_REMOVED.rawValue)
 
     let begun = SDL_GetTicksNS()
     var last = begun, moved: Float = 0
@@ -115,7 +120,7 @@ private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Endi
                 guard !inWindow, SDL_GetTicksNS() - begun > 1_000_000_000 else { break }
                 moved += abs(event.motion.xrel) + abs(event.motion.yrel)
                 if moved > 10 { return .stopped }
-            case SDL_EVENT_DISPLAY_ADDED, SDL_EVENT_DISPLAY_REMOVED:
+            case SDL_EVENT_DISPLAY_ADDED, SDL_EVENT_DISPLAY_REMOVED, SDL_EVENT_DISPLAY_MOVED:
                 if !inWindow { return .displaysChanged }
             default: break
             }
@@ -123,5 +128,8 @@ private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Endi
         let now = SDL_GetTicksNS()
         for screen in screens { try screen.draw(elapsed: Double(now - last) / 1e9) }
         last = now
+        // Not every desktop makes a program wait for the display, above all with several of them.
+        let spent = SDL_GetTicksNS() - now
+        if spent < shortestFrame { SDL_DelayNS(shortestFrame - spent) }
     }
 }

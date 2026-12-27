@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CodeRain
+Comment=Fly through falling green code
+Exec=coderain
+Icon=coderain
+Categories=Graphics;
+Keywords=screensaver;rain;code;

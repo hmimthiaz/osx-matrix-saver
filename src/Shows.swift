@@ -60,9 +60,9 @@ struct Message: Show {
         return Message([(greetsByName ? quotes + personal : quotes).randomElement()!])
     }
 
-    // Greets the person using this Mac, if their name can be typed.
+    // Greets the person using this computer, if their name can be typed. On Linux, commas and other details can follow it.
     private static var personal: [String] {
-        guard let name = NSFullUserName().split(separator: " ").first,
+        guard let name = NSFullUserName().split(whereSeparator: { $0 == " " || $0 == "," }).first,
               name.allSatisfy({ Glyphs.index(of: $0) != nil }) else { return [] }
         return ["Wake up, \(name)..."]
     }

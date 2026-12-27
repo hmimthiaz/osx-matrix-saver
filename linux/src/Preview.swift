@@ -6,6 +6,7 @@ func openOptions() throws {
     let script = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().deletingLastPathComponent()
         .appendingPathComponent("options.py").path
     let arguments = ["python3", script].map { strdup($0) } + [nil]
+    execv("/usr/bin/python3", arguments)   // this one has GTK, and another one might not
     execvp("python3", arguments)
     throw Failure("The options need Python 3")
 }
