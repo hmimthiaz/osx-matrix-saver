@@ -9,8 +9,9 @@ A 3D falling green code screensaver for the Mac, and now for Linux too.
 I made Matrix Saver for the Mac, and only for the Mac. Then I shared it on Reddit, and people started asking
 for a Linux version.
 
-So I built one, called **CodeRain**, with help from Claude, Anthropic's AI assistant. I don't have much
-experience with Linux, or the right machines to test it properly. If you do, [I'd love your help](#help-wanted).
+So I built one, called **CodeRain**, with help from Claude, Anthropic's AI assistant. I know Linux
+mostly from servers, in the terminal, and don't use its desktop much. I also don't have the right machines to test it
+properly. If you do, [I'd love your help](#help-wanted).
 
 Now and then, something else turns up in the rain:
 
