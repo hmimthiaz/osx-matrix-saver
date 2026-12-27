@@ -1,8 +1,16 @@
 # Matrix Saver
 
-A 3D falling green code screensaver for macOS, written in Swift and Metal.
+A 3D falling green code screensaver for the Mac, and now for Linux too.
+
+**Install it:** [Mac](#mac) · [Linux and Raspberry Pi](#linux)
 
 ![Matrix Saver flying through the rain](preview.gif)
+
+I made Matrix Saver for the Mac, and only for the Mac. Then I shared it on Reddit, and people started asking
+for a Linux version.
+
+So I built one, called **CodeRain**, with help from Claude, Anthropic's AI assistant. I don't have much
+experience with Linux, or the right machines to test it properly. If you do, [I'd love your help](#help-wanted).
 
 Now and then, something else turns up in the rain:
 
@@ -17,12 +25,11 @@ Now and then, something else turns up in the rain:
 | <img src="screenshots/city.png" width="440" alt="A street between buildings made of green characters, with a bridge overhead"> | <img src="screenshots/bullet.png" width="440" alt="A golden bullet about to hit a box of green characters, leaving a gap in the rain"> |
 | A city street, different every time | A slow-motion bullet, about to hit a box |
 
-## Requirements
+## Mac
 
-- macOS 11 or later (Apple silicon or Intel)
-- To build it yourself: Apple's Command Line Tools. Full Xcode is not needed.
+Needs macOS 11 or later (Apple silicon or Intel).
 
-## Install
+### Install
 
 Paste this into Terminal:
 
@@ -38,7 +45,7 @@ version, quit and reopen System Settings. To update later, run the same line aga
 The release is not notarised by Apple. macOS blocks such files when a browser downloads them, but not
 when `curl` does, so only run this if you trust it. Otherwise, build it from source.
 
-## Download by hand
+### Download by hand
 
 1. Download the zip from the [latest release](https://github.com/hmimthiaz/osx-matrix-saver/releases/latest)
    and double-click it to unpack `Matrix Saver.saver`.
@@ -54,9 +61,9 @@ when `curl` does, so only run this if you trust it. Otherwise, build it from sou
 
 If you would rather not bypass that check, build it from source instead.
 
-## Build from source
+### Build from source
 
-1. Install the Command Line Tools, if you don't have them. You need version 15 or later, which
+1. Install Apple's Command Line Tools, if you don't have them. Full Xcode is not needed. You need version 15 or later, which
    includes the macOS 14 SDK:
 
    ```
@@ -76,20 +83,105 @@ If you would rather not bypass that check, build it from source instead.
 
 To update later, run `git pull` and then `./build.sh install` again.
 
-## Compile without installing
+To compile without installing:
 
 ```
 ./build.sh build
 ```
 
-This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel. To make a zip
-for a release, run `./build.sh package`. After publishing that zip, copy the version and checksum it
-prints into `install.sh`, or the one-line install stays on the old version.
+This creates `build/Matrix Saver.saver`, which runs on both Apple silicon and Intel.
+
+### Uninstall
+
+```
+rm -rf ~/Library/"Screen Savers/Matrix Saver.saver"
+```
+
+If you built it from source, `./build.sh uninstall` does the same, and `./build.sh clean` deletes the
+build folder.
+
+### Troubleshooting
+
+If the screen is black, look for errors from the screensaver:
+
+```
+log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
+```
+
+If macOS says a downloaded copy can't be opened or checked, follow step 2 under
+[Download by hand](#download-by-hand).
+
+## Linux
+
+The Linux version is called **CodeRain**. It has the same rain and surprises as the Mac version, and is
+made to fill every display. It is a test version, so please
+[report any problems](https://github.com/hmimthiaz/osx-matrix-saver/issues).
+
+It needs Ubuntu 22.04, Debian 12 or 64-bit Raspberry Pi OS 12, or anything later than those. It also needs OpenGL
+ES 3.0, which a Raspberry Pi 3 or older does not have.
+
+1. Download the file for your computer:
+
+   | Computer | File |
+   | --- | --- |
+   | PC (Intel or AMD) | [coderain_0.9.0_amd64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.9.0/coderain_0.9.0_amd64.deb) |
+   | Raspberry Pi or other ARM computer | [coderain_0.9.0_arm64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.9.0/coderain_0.9.0_arm64.deb) |
+
+2. Install it from a terminal (change the path if you saved it elsewhere). For a PC:
+
+   ```
+   sudo apt install ~/Downloads/coderain_0.9.0_amd64.deb
+   ```
+
+   For a Raspberry Pi or other ARM computer:
+
+   ```
+   sudo apt install ~/Downloads/coderain_0.9.0_arm64.deb
+   ```
+
+   A note at the end about "Permission denied" and `_apt` is harmless.
+
+3. Open **CodeRain** from the apps menu. Press a key or move the mouse to close it.
+
+To change the [settings](#settings), open **CodeRain Options** from the apps menu. To update later, download
+the newer file and install it the same way. If it starts by itself, log out and in again afterwards.
+
+### Start by itself
+
+This only works on GNOME, Ubuntu's standard desktop, so far. On a Raspberry Pi,
+open CodeRain from the apps menu each time.
+
+In **CodeRain Options**, tick
+**Start by itself** and click **OK**. The rain then starts after 2 minutes without input, or as long as
+you choose, but not while a video keeps the screen on.
+
+CodeRain never locks the screen. Ubuntu still turns the screen off and locks it as you have set it, which is
+after 5 minutes by default. To see the rain for longer, raise that time in Ubuntu's settings.
+
+### Uninstall on Linux
+
+If it starts by itself, turn that off first:
+
+```
+coderain --off
+sudo apt remove coderain
+```
+
+Your options stay in `~/.config/coderain`, in case you install it again.
+
+### What has been tested
+
+It has been tried on Ubuntu 24.04 and 26.04 in virtual machines, and on a Raspberry Pi 5. The installers have
+also been checked on clean copies of Ubuntu 22.04 and Debian 13.
+
+[Some things are still untested](#help-wanted). To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#build-the-linux-version).
 
 ## Settings
 
-In System Settings, go to Screen Saver, choose **Matrix Saver** and click **Options**. A live preview
-shows each change, and nothing needs compiling again.
+- **Mac:** in System Settings, go to Screen Saver, choose **Matrix Saver** and click **Options**.
+- **Linux:** open **CodeRain Options** from the apps menu.
+
+A live preview shows each change.
 
 <img src="options.png" width="478" alt="The Options panel, with a live preview, sliders and colour choices">
 
@@ -100,39 +192,23 @@ shows each change, and nothing needs compiling again.
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 | Surprises | How often the extras appear: explosions, typed messages, the time and the rare bullet. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
-| Greet me by name | Lets some typed messages use your first name, even while the screen is locked. Off by default |
+| Greet me by name | Lets some typed messages use your first name. On the Mac, this can happen while the screen is locked. Off by default |
+| Start by itself | Linux only: how long to wait before the rain starts. See [Start by itself](#start-by-itself) |
 
-## Uninstall
+## Help wanted
 
-```
-rm -rf ~/Library/"Screen Savers/Matrix Saver.saver"
-```
+You don't need to write any code. I can't test these myself, so if you have one of them, try CodeRain and
+[tell me what happens](https://github.com/hmimthiaz/osx-matrix-saver/issues):
 
-If you built it from source, `./build.sh uninstall` does the same, and `./build.sh clean` deletes the
-build folder.
+- **Two or more displays:** does the rain fill them all, and does the bullet fly from one to the next?
+- **KDE, or any desktop other than GNOME:** does it fill the screen, and close when you move the mouse?
+- **A PC with a separate graphics card:** does it run smoothly?
 
-## Files
-
-| File | Purpose |
-| --- | --- |
-| `install.sh` | Download and install the latest release |
-| `build.sh` | Compile, install, package and uninstall |
-| `src/MatrixSaverView.swift` | The screensaver view: drawing, timing, and starting and stopping |
-| `src/Shader.swift` | The Metal shader and the data it shares with the view |
-| `src/Flight.swift` | The camera path, explosions and slow motion |
-| `src/Shot.swift` | The bullet: its line across the screens, its speed and its timing |
-| `src/Structures.swift` | The corridors and city streets: their paths, walls, buildings and floors |
-| `src/Glyph.swift` | The size of one character's picture |
-| `src/Settings.swift` | The settings, with loading and saving |
-| `src/Shows.swift` | The typed messages and the clock |
-| `src/SettingsPanel.swift` | The Options panel |
-| `src/Info.plist` | Bundle details |
-| `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
-| `linux/` | CodeRain, a Linux version that is not released yet. It draws everything the Mac version does, on every display. `package.sh` makes a `.deb` for Ubuntu 22.04 or Debian 12 and later. `coderain --options` opens the options, which need GTK 4. `coderain --on` makes it start by itself on GNOME when the computer has been left alone for 2 minutes, or as long as the options say. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Settings.swift`, `Structures.swift` and `Glyph.swift` |
+If you do write code, the biggest gap is starting by itself on desktops other than GNOME.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains what to put in a report and how to build it.
 
 ## How it works
 
-- At launch, each character is drawn once into a Metal texture array.
 - The columns stand in 3D space and a camera flies slowly through them. When the camera passes
   a column, the column returns in the distance with new characters.
 - The rain is thicker in some places than others, so the camera passes through downpours and
@@ -156,29 +232,10 @@ build folder.
   buildings, footbridges and archways are all chosen at random before it comes into view.
 - The camera speeds up, slows down and leans into gentle turns along a winding path that is
   different on every run. Characters are flat, so every column turns to face it.
-- The shader (`shader` in `Shader.swift`) places every column and works out every pixel
-  from the time and a random seed. Each column has two drops with their own speed and trail length.
-  Only the lit parts of a column are drawn, as the dark parts would cost graphics time too.
-- On macOS 14 and later, frames are drawn in step with the display, up to 60 a second. Older
-  versions use a 30 frames a second timer.
-- The shader is compiled when the screensaver starts, so full Xcode is not needed.
-- On macOS 14 and later, the host process can keep running after unlock. The full-screen view
-  quits it when macOS announces that the screensaver is stopping, unless it is also showing the
-  preview in System Settings. macOS pauses that preview, which then shows a still picture until
-  System Settings is reopened.
-- When frames stop reaching the screen, such as when the preview is covered, it draws only about
-  twice a second until they are seen again.
 
-## Troubleshooting
+## Files
 
-If the screen is black, look for errors from the screensaver:
-
-```
-log show --last 5m --predicate 'eventMessage CONTAINS "MatrixSaver"'
-```
-
-If macOS says a downloaded copy can't be opened or checked, follow step 2 under
-[Download by hand](#download-by-hand).
+The files and the technical details are in [CONTRIBUTING.md](CONTRIBUTING.md#files).
 
 ## Credits
 
