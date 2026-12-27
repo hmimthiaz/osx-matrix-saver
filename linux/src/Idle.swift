@@ -6,11 +6,11 @@ private var shouldStop: sig_atomic_t = 0
 // Waits in the background and starts CodeRain when the computer has been left alone. It never locks
 // the screen, and gets out of the way when the desktop turns the screen off. Only GNOME for now.
 enum Idle {
-    static let usualWait = 120.0   // GNOME turns the screen off after 300 seconds, unless changed
     private static let name = "io.github.hmimthiaz.CodeRain"
     private static var program: URL { URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath() }
 
-    static func watch(wait: Double) throws {
+    // Without a number of seconds, it follows the options.
+    static func watch(wait chosen: Double?) throws {
         signal(SIGHUP, SIG_IGN)   // goes on when the terminal it was started from closes
         for reason in [SIGTERM, SIGINT] { signal(reason) { _ in shouldStop = 1 } }
         let bus = try Bus()
@@ -21,10 +21,11 @@ enum Idle {
         var lastIdle = 0.0
         while shouldStop == 0, bus.isConnected {
             guard let idle = idleTime(bus) else { pause(5); continue }
+            let wait = chosen ?? Settings.wait * 60
             if idle < lastIdle { hasShown = false }   // someone was here in between
             lastIdle = idle
             if idle < wait {
-                pause(wait - idle + 0.1)
+                pause(min(wait - idle + 0.1, 30))   // the options may change
             } else if hasShown || isScreenOff(bus) || isHeldOff(bus) {
                 pause(3)
             } else {
@@ -67,10 +68,11 @@ enum Idle {
     }
 
     private static var entry: URL {
-        let folder = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
-        return folder.appendingPathComponent("autostart/coderain.desktop")
+        Settings.folder.appendingPathComponent("autostart/coderain.desktop")
     }
+
+    static var isOn: Bool { FileManager.default.fileExists(atPath: entry.path) }
+    static var isSupported: Bool { (try? Bus()).flatMap(idleTime) != nil }
 
     // Waits in the background from now on, and after each login.
     static func turnOn() throws {
@@ -95,11 +97,11 @@ enum Idle {
             for stream in [\Process.standardInput, \Process.standardOutput, \Process.standardError] { helper[keyPath: stream] = FileHandle.nullDevice }
             try helper.run()
         }
-        print("On. The rain starts when the computer has been left alone for \(Int(usualWait / 60)) minutes.")
+        print("On. The rain starts when the computer has been left alone for \(Int(Settings.wait.rounded())) min.")
     }
 
     static func turnOff() throws {
-        if FileManager.default.fileExists(atPath: entry.path) { try FileManager.default.removeItem(at: entry) }
+        if isOn { try FileManager.default.removeItem(at: entry) }
         if let helper = waiting(try Bus()) { kill(helper, SIGTERM) }
         print("Off. The rain no longer starts by itself.")
     }

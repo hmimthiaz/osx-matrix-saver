@@ -5,6 +5,7 @@ import Foundation
 //        coderain --window [scene]              flies in a window instead
 //        coderain --on, --off                  starts by itself when the computer is left alone, or no longer does
 //        coderain --idle [seconds]              waits in the background, which is what --on sets up
+//        coderain --options                     opens a window with the options
 //        coderain --pictures <folder> [scene]   saves a few pictures without showing anything
 //        coderain --speed [scene]               measures the drawing speed for 20 seconds without showing anything
 // The scene is a corridor, the street, the clock, a message, what explodes, or bullets, over and over. Without it,
@@ -15,7 +16,10 @@ func run() throws {
     switch (mode, rest.count) {
     case ("--on", 0): return try Idle.turnOn()
     case ("--off", 0): return try Idle.turnOff()
-    case ("--idle", 0): return try Idle.watch(wait: Idle.usualWait)
+    case ("--idle", 0): return try Idle.watch(wait: nil)
+    case ("--options", 0): return try openOptions()
+    case ("--settings", 0): return try FileHandle.standardOutput.write(Settings.describe())   // for the options window
+    case ("--preview", 3): break
     case ("--idle", 1):
         guard let wait = Double(rest[0]), (1...86_400).contains(wait) else { throw Failure("\(rest[0]) is not a number of seconds") }
         return try Idle.watch(wait: wait)
@@ -23,13 +27,15 @@ func run() throws {
     }
     var folder: URL?
     if mode == "--pictures", !rest.isEmpty { folder = URL(fileURLWithPath: rest.removeFirst()) }
+    let size = mode == "--preview" ? rest.compactMap { Int($0) }.filter { (1...4000).contains($0) } : []   // width, height and scale
+    if size.count == 3 { rest = [] }
     let only = rest.first.flatMap { name in Scene.all.first { $0.name == name }?.scene }
-    let isKnown = ["", "--window", "--speed"].contains(mode) || folder != nil
+    let isKnown = ["", "--window", "--speed", "--preview"].contains(mode) || folder != nil
     guard isKnown, rest.count == (only == nil ? 0 : 1) else {
-        throw Failure("Usage: coderain [--window | --speed | --pictures <folder>] [scene]\n       coderain --on | --off | --idle [seconds]\nScenes: \(Scene.all.map(\.name).joined(separator: ", "))")
+        throw Failure("Usage: coderain [--window | --speed | --pictures <folder>] [scene]\n       coderain --options | --on | --off | --idle [seconds]\nScenes: \(Scene.all.map(\.name).joined(separator: ", "))")
     }
 
-    let isHidden = mode == "--speed" || folder != nil
+    let isHidden = mode == "--speed" || mode == "--preview" || folder != nil
     if isHidden { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen") }
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")   // the focus is only ever on one display
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1")        // or the desktop would no longer lock
@@ -43,7 +49,7 @@ func run() throws {
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
     func make(firstCorridor: Double) throws -> Renderer {
-        try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
+        try Renderer(settings: Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
     }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 
@@ -51,6 +57,7 @@ func run() throws {
     defer { SDL_DestroyWindow(window) }
     guard let context = SDL_GL_CreateContext(window) else { return try check(false, "OpenGL ES 3.0 is not available") }
     defer { SDL_GL_DestroyContext(context) }
+    if size.count == 3 { return try preview(on: make(firstCorridor: .random(in: 5...15)), width: size[0], height: size[1], scale: size[2]) }
     print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
     if let folder = folder {
         try savePictures(with: make(firstCorridor: 3), to: folder, of: only)

@@ -1,5 +1,7 @@
+#if canImport(AppKit)
 import AppKit
 import ScreenSaver
+#endif
 
 struct Settings: Equatable {
     enum Surprises: String, CaseIterable {
@@ -54,7 +56,10 @@ struct Settings: Equatable {
     var saturation = 0.9
     var surprises = Surprises.sometimes
     var greetsByName = false   // the message can appear on a locked screen, so people opt in
+}
 
+#if canImport(AppKit)
+extension Settings {
     var trail: SIMD3<Float> {
         let colour = NSColor(deviceHue: hue, saturation: saturation, brightness: 1, alpha: 1)
         return SIMD3(Float(colour.redComponent), Float(colour.greenComponent), Float(colour.blueComponent))
@@ -92,3 +97,4 @@ struct Settings: Equatable {
         store?.synchronize()
     }
 }
+#endif

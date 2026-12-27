@@ -96,7 +96,29 @@ enum Scene {
 final class Renderer {
     private static let viewSlope = 0.577   // half the screen height per unit of distance: 60 degrees
 
-    private let settings: Settings
+    var settings: Settings {
+        didSet {
+            // Show some soon after the choice changes, so its effect can be seen.
+            if settings.surprises != oldValue.surprises {
+                nextSurprise = time + 1
+                nextShow = now + 10
+                nextShot = now + 20
+                quietUntil = 0
+                nextStructure = time + 1
+            }
+            if settings.surprises == .off {
+                surprises = []
+                show = nil
+                bulletTime = nil
+                takeover = nil
+                built = nil
+                sight = nil
+                targetAppeared = nil
+            }
+        }
+    }
+    var isSmall = false                       // the preview in the options
+    private static let slowestForStructures = 0.3
     private let rain, walls, floor, hiding, screen, surprise, debris, bullet: Program
     private let onScreen: (array: GLuint, buffer: GLuint)    // the clock or a message, filled again for each frame
     private let unfilled: GLuint                             // for characters that the graphics chip places by itself
@@ -141,6 +163,7 @@ final class Renderer {
     // The first corridor starts to form after this many seconds.
     init(settings: Settings, glyphs: URL, firstCorridor: Double, only: Scene? = nil) throws {
         self.settings = settings
+        if only != nil { self.settings.surprises = .sometimes }   // or there would be nothing to see
         self.only = only
         nextStructure = firstCorridor
         switch only {
@@ -182,7 +205,7 @@ final class Renderer {
                          flight: sight.map { $0.shot.flight(at: now - $0.begun) / $0.shot.clockRate(at: now - $0.begun) } ?? 1)
         let aspect = Double(width) / Double(height)
         let focal = Double(height) / 2 / Self.viewSlope
-        let normalDistance = focal / (settings.cellWidth * scale)   // where characters appear at their set size
+        let normalDistance = focal / (settings.cellWidth * (isSmall ? 0.43 : 1) * scale)   // where characters appear at their set size
         let depth = normalDistance * 3
         updateStructure(depth: depth)
         reach = SIMD2(Self.viewSlope * aspect, Self.viewSlope)
@@ -302,10 +325,10 @@ final class Renderer {
         case .message?: (isDue, isMessage) = (now > 2, true)
         case nil: break
         }
-        guard isDue, !isShotDue, !isQuiet, show == nil, surprises.isEmpty, bulletTime == nil, sight == nil, built == nil else { return }
+        guard let wait = settings.surprises.showWait, isDue, !isShotDue, !isQuiet, show == nil, surprises.isEmpty, bulletTime == nil, sight == nil, built == nil else { return }
         let act: Show = isMessage ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
         show = (now, act)
-        nextShow = now + act.length + .random(in: 45...120)
+        nextShow = now + act.length + .random(in: wait)
     }
 
     private var isQuiet: Bool { now < quietUntil }
@@ -337,8 +360,8 @@ final class Renderer {
         case nil: break
         default: return
         }
-        guard isDue, !isShotDue, !isQuiet, surprises.isEmpty, built == nil, sight == nil, show == nil else { return }
-        nextSurprise = time + .random(in: 25...90)
+        guard let wait = settings.surprises.wait, isDue, !isShotDue, !isQuiet, surprises.isEmpty, built == nil, sight == nil, show == nil else { return }
+        nextSurprise = time + .random(in: wait)
 
         let fuse = Double.random(in: 2.5...6)
         func make(_ kind: Surprise.Kind, across: Double) -> Surprise {
@@ -366,10 +389,11 @@ final class Renderer {
     private var shotAge: Double? { sight.map { now - $0.begun } }
 
     // Nothing else starts once a bullet is due, so that the view soon clears for it.
-    private var isShotDue: Bool { now >= nextShot }
+    private var isShotDue: Bool { settings.surprises != .off && now >= nextShot }
 
     private var isOpenRain: Bool {
-        surprises.isEmpty && bulletTime == nil && takeover == nil && show == nil && built == nil && sight == nil && !isQuiet
+        surprises.isEmpty && bulletTime == nil && takeover == nil && show == nil && built == nil && sight == nil
+            && !isQuiet && settings.surprises != .off
     }
 
     private func updateShot() {
@@ -419,6 +443,7 @@ final class Renderer {
     // busy, as a bullet that vanished between screens would look wrong. Now and then something for
     // it to hit appears on one of them first.
     private func fireShot() {
+        guard let wait = settings.surprises.shotWait else { return }
         var row = [self] + others.map(\.renderer).filter { $0.isBeside(self) }
         let aimed = row.first { $0.targetAppeared != nil }
         if let target = aimed {
@@ -444,7 +469,7 @@ final class Renderer {
             shot = Shot(across: row.map(\.frame), viewSlope: Self.viewSlope)
         }
         guard let shot = shot else { return }
-        let pause = only == nil ? Double.random(in: 600...900) : 1
+        let pause = only == nil ? Double.random(in: wait) : 1
         for screen in row {
             // Each screen keeps its own time, last updated at its own latest frame.
             screen.sight = Shot.Sight(shot, begun: screen.now + ran - screen.ran, frame: screen.frame)
@@ -474,7 +499,7 @@ final class Renderer {
         targetAppeared = now
         if isClock {
             show = (now, ClockFace(waits: true))
-            nextShow = now + 20 + .random(in: 45...120)
+            nextShow = now + 20 + .random(in: settings.surprises.showWait ?? 0...0)
         } else {
             surprises = [Surprise(kind, across: .random(in: -0.5...0.5), fuse: Self.targetTime + 0.5, waits: true, slowsTime: false,
                                   at: time, flown: progress.flown, along: path, flySpeed: settings.flySpeed, reach: reach)]
@@ -516,14 +541,15 @@ final class Renderer {
     private func updateStructure(depth: Double) {
         if let current = built?.structure {
             // A new character or screen size changes the scale, so it would no longer fit the path.
+            // And when the camera hardly moves, it would stay for good and keep everything else away.
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
-            if isPassed || current.depth != depth {
+            if isPassed || current.depth != depth || settings.flySpeed < Self.slowestForStructures {
                 built = nil
                 rest(for: 4...9)
-                nextStructure = time + .random(in: 90...180)
+                nextStructure = time + .random(in: settings.surprises.structureWait ?? 0...0)
             }
         }
-        guard built == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, sight == nil, show == nil, !isShotDue, !isQuiet, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
+        guard settings.surprises != .off, settings.flySpeed >= Self.slowestForStructures, built == nil, surprises.isEmpty, bulletTime == nil, takeover == nil, sight == nil, show == nil, !isShotDue, !isQuiet, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
         let kind: Structure.Kind
         switch only {
         case .corridor(let chosen)?: kind = chosen
