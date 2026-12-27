@@ -81,10 +81,10 @@ struct Renderer {
 
     private let settings: Settings
     private let rain, walls, floor, hiding: Program
-    private let noBuffers: GLuint   // the rain's shader works everything out, but drawing needs a vertex array
+    private let stretches: (array: GLuint, buffer: GLuint)   // the rain in view, filled again for each frame
     private let glyphCount: Int
     private var path = CameraPath()
-    private let seed = UInt32.random(in: 0..<100_000)
+    private let places = Rain(seed: .random(in: 0..<100_000))
     private var progress = Progress()
     private var time = 0.0
     private var built: BuiltStructure?
@@ -103,9 +103,7 @@ struct Renderer {
         hiding = try Program(Shaders.hidingVertex, Shaders.hidingFragment)
         glyphCount = try Self.loadGlyphs(glyphs)
 
-        var vertices: GLuint = 0
-        glGenVertexArrays(1, &vertices)
-        noBuffers = vertices
+        stretches = Self.makeStretches()
         // Light adds up, so everything can be drawn in any order without sorting.
         glEnable(GLenum(GL_BLEND))
         glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE))
@@ -128,9 +126,6 @@ struct Renderer {
         // Wide enough for the camera's turns. The limit keeps this sensible on ultrawide screens.
         let turned = BulletTime.widestSwing
         let halfWidth = depth * (tan(min(atan(Self.viewSlope * aspect) + turned, 1.36)) - tan(turned) + 0.25)
-        let columns = Int(halfWidth * 7), repeats = self.repeats(view, depth: depth, halfWidth: halfWidth, aspect: aspect)
-        let lap = view.forward.rounded(.down)
-
         glViewport(0, 0, GLsizei(width), GLsizei(height))
         glClearColor(settings.backdrop.x, settings.backdrop.y, settings.backdrop.z, 1)
         glDepthMask(GLboolean(GL_TRUE))
@@ -149,7 +144,7 @@ struct Renderer {
             glUniform1f(program.place("fallen"), Float(progress.fallen))
             glUniform1f(program.place("time"), Float(time))
             glUniform1f(program.place("fade"), Float(min(time / 1.5, 1)))
-            glUniform1ui(program.place("seed"), seed)
+            glUniform1ui(program.place("seed"), places.seed)
             glUniform1ui(program.place("glyphs"), GLuint(glyphCount))
         }
 
@@ -165,18 +160,15 @@ struct Renderer {
         glDepthMask(GLboolean(GL_FALSE))
 
         use(rain)
-        let gap = built?.structure.gap(from: view) ?? .zero
-        glUniform2f(rain.place("gap"), gap.x, gap.y)
-        glUniform1f(rain.place("clearWidth"), Float(Structure.clearWidth))
-        if let built = built { glUniform1fv(rain.place("centres"), GLsizei(Structure.centreCount), built.structure.centres) }
-        glUniform1f(rain.place("halfWidth"), Float(halfWidth))
-        glUniform1f(rain.place("sideways"), Float(view.sideways * depth))
-        glUniform1f(rain.place("travel"), Float(view.forward - lap))
-        glUniform1ui(rain.place("lap"), GLuint(truncatingIfNeeded: Int(lap)))
-        glUniform1ui(rain.place("columns"), GLuint(columns))
-        glUniform1ui(rain.place("repeats"), GLuint(repeats))
-        glBindVertexArray(noBuffers)
-        glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(columns * 2 * repeats))
+        let lit = places.stretches(in: RainView(
+            camera: camera, facing: [sin(view.yaw), cos(view.yaw)], depth: Float(depth), halfWidth: Float(halfWidth),
+            sideways: Float(view.sideways * depth), rise: origin.y, forward: view.forward, fallen: Float(progress.fallen),
+            gap: built?.structure.gap(from: view) ?? .zero, clearWidth: Float(Structure.clearWidth),
+            centre: origin.x, centres: built?.structure.centres ?? []))
+        glBindVertexArray(stretches.array)
+        glBindBuffer(GLenum(GL_ARRAY_BUFFER), stretches.buffer)
+        lit.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+        glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(lit.count))
 
         guard let built = built else { return }
         use(walls)
@@ -201,15 +193,26 @@ struct Renderer {
         built = BuiltStructure(.make(.longBend, flown: progress.flown, depth: depth, path: &path))
     }
 
-    // How often one drop can come up in the height of the view. It repeats every 60 rows at least,
-    // and is 34 long at most. When the camera turns, columns at one side are further from it.
-    private func repeats(_ camera: CameraView, depth: Double, halfWidth: Double, aspect: Double) -> Int {
-        let yaw = abs(Double(camera.yaw)), pitch = abs(Double(camera.pitch)), half = atan(Self.viewSlope)
-        let atEdge = cos(yaw) - Self.viewSlope * aspect * 1.1 * sin(yaw)
-        let furthest = min(atEdge > 0.01 ? depth / atEdge : .infinity,
-                           depth * cos(yaw) + (depth * tan(yaw) + halfWidth) * sin(yaw))
-        let height = furthest * 1.05 * (tan(half + pitch) + tan(half - pitch))
-        return Int(((height / glyphAspect + 36) / 60).rounded(.up))
+    private static func makeStretches() -> (array: GLuint, buffer: GLuint) {
+        var array: GLuint = 0, buffer: GLuint = 0
+        glGenVertexArrays(1, &array)
+        glGenBuffers(1, &buffer)
+        glBindVertexArray(array)
+        glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
+        let size = GLsizei(MemoryLayout<RainStretch>.stride)
+        func at(_ part: PartialKeyPath<RainStretch>) -> UnsafeRawPointer? {
+            UnsafeRawPointer(bitPattern: MemoryLayout<RainStretch>.offset(of: part)!)
+        }
+        glVertexAttribPointer(0, 4, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.place))
+        glVertexAttribPointer(1, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.trail))
+        glVertexAttribIPointer(2, 4, GLenum(GL_INT), size, at(\.front))
+        glVertexAttribPointer(3, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), size, at(\.light))
+        glVertexAttribIPointer(4, 2, GLenum(GL_UNSIGNED_INT), size, at(\.id))
+        for slot in 0..<GLuint(5) {
+            glEnableVertexAttribArray(slot)
+            glVertexAttribDivisor(slot, 1)   // one for each stretch, not each corner
+        }
+        return (array, buffer)
     }
 
     // Column by column, as OpenGL expects.
