@@ -775,7 +775,7 @@ private struct BuiltStructure {
         guard let columns = device.makeBuffer(
                 bytes: structure.columns, length: structure.columns.count * MemoryLayout<StructureColumn>.stride),
               let hiding = device.makeBuffer(
-                bytes: structure.hiding, length: structure.hiding.count * MemoryLayout<MTLPackedFloat3>.stride) else { return nil }
+                bytes: structure.hiding, length: structure.hiding.count * MemoryLayout<PackedFloat3>.stride) else { return nil }
         self.structure = structure
         self.columns = columns
         self.hiding = hiding

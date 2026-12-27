@@ -1,6 +1,14 @@
 import Foundation
-import Metal
 import simd
+
+// Three numbers with no padding, laid out like packed_float3 in the shader.
+struct PackedFloat3 {
+    var x, y, z: Float
+
+    init(_ x: Float, _ y: Float, _ z: Float) {
+        (self.x, self.y, self.z) = (x, y, z)
+    }
+}
 
 // One column of a structure. Must match the StructureColumn struct in the shader.
 // Places and heights are in column widths; places start from where the structure begins.
@@ -28,7 +36,7 @@ struct StructureColumn {
 
 // One corner of the floor. Must match the FloorCorner struct in the shader.
 struct FloorCorner {
-    var place: MTLPackedFloat3
+    var place: PackedFloat3
     var across: Float   // columns from the middle
     var along: Float    // rows from where the structure begins
 }
@@ -45,7 +53,7 @@ struct Structure {
     let forward: Double              // where it begins, in view depths
     let sideways: Double
     private(set) var columns: [StructureColumn] = []
-    private(set) var hiding: [MTLPackedFloat3] = []   // triangles that hide whatever is behind the walls
+    private(set) var hiding: [PackedFloat3] = []   // triangles that hide whatever is behind the walls
     private(set) var floor: [FloorCorner] = []             // a strip of triangles along the path
     private(set) var centres: [Float] = []         // the path to the right, evenly spaced along the gap
     private let path: CameraPath
@@ -175,13 +183,13 @@ struct Structure {
             id: .random(in: 0...(.max)), style: style))
     }
 
-    private func corner(_ ahead: Double, _ across: Double, _ up: Double) -> MTLPackedFloat3 {
+    private func corner(_ ahead: Double, _ across: Double, _ up: Double) -> PackedFloat3 {
         let place = beside(ahead, across)
-        return MTLPackedFloat3Make(Float(place.x), Float(height(at: ahead) + up), Float(place.y))
+        return PackedFloat3(Float(place.x), Float(height(at: ahead) + up), Float(place.y))
     }
 
     // Four corners, in order around the edge.
-    private mutating func hide(_ corners: MTLPackedFloat3...) {
+    private mutating func hide(_ corners: PackedFloat3...) {
         hiding += [0, 1, 2, 0, 2, 3].map { corners[$0] }
     }
 
@@ -244,7 +252,7 @@ struct Structure {
 
             let next = ahead + spacing, sides = 28
             guard next <= length else { break }
-            func skin(_ ahead: Double, _ side: Int) -> MTLPackedFloat3 {
+            func skin(_ ahead: Double, _ side: Int) -> PackedFloat3 {
                 let angle = 2 * Double.pi * Double(side) / Double(sides)
                 return corner(ahead, cos(angle) * (size + 1.2), sin(angle) * (size + 1.2))
             }
@@ -311,8 +319,8 @@ struct Structure {
 
     private mutating func hideWall(from a: SIMD2<Double>, to b: SIMD2<Double>, bottom: Double, rows: Int) {
         let top = bottom + Double(rows) * glyphAspect
-        func point(_ place: SIMD2<Double>, _ up: Double) -> MTLPackedFloat3 {
-            MTLPackedFloat3Make(Float(place.x), Float(up), Float(place.y))
+        func point(_ place: SIMD2<Double>, _ up: Double) -> PackedFloat3 {
+            PackedFloat3(Float(place.x), Float(up), Float(place.y))
         }
         hide(point(a, bottom), point(b, bottom), point(b, top), point(a, top))
     }
@@ -375,7 +383,7 @@ struct Structure {
         // Its underside, which the camera passes below.
         let corners = [(-halfWidth, along + 0.4), (halfWidth, along + 0.4), (halfWidth, -along), (-halfWidth, -along)].map {
             plot.place($0.0, $0.1)
-        }.map { MTLPackedFloat3Make(Float($0.x), Float(bottom), Float($0.y)) }
+        }.map { PackedFloat3(Float($0.x), Float(bottom), Float($0.y)) }
         hide(corners[0], corners[1], corners[2], corners[3])
     }
 

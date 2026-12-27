@@ -52,10 +52,6 @@ struct ScreenCharacter {
     var angle: Float = 0
 }
 
-let glyphWidth = 128
-let glyphHeight = 160
-let glyphAspect = Double(glyphHeight) / Double(glyphWidth)   // the height of a row, in column widths
-
 let shaderSettings = """
 #define RAIN_CELL_ASPECT float(\(glyphAspect))
 #define CENTRE_COUNT \(Structure.centreCount)

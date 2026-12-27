@@ -122,11 +122,13 @@ build folder.
 | `src/Flight.swift` | The camera path, explosions and slow motion |
 | `src/Shot.swift` | The bullet: its line across the screens, its speed and its timing |
 | `src/Structures.swift` | The corridors and city streets: their paths, walls, buildings and floors |
+| `src/Glyph.swift` | The size of one character's picture |
 | `src/Settings.swift` | The settings, with loading and saving |
 | `src/Shows.swift` | The typed messages and the clock |
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
+| `linux/` | The start of a Linux version, not usable yet. It shares `Flight.swift`, `Shot.swift`, `Structures.swift` and `Glyph.swift` |
 
 ## How it works
 
