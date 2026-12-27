@@ -2,14 +2,19 @@ import CSystem
 import Foundation
 
 // Usage: coderain                      flies in a window until a key is pressed or it is closed
-//        coderain --pictures <folder>  saves a few pictures without showing anything
-//        coderain --speed              measures the drawing speed for 20 seconds without showing anything
+//        coderain --pictures <folder> [kind]  saves a few pictures without showing anything
+//        coderain --speed [kind]       measures the drawing speed for 20 seconds without showing anything
+// The kind is a corridor or the street, such as hills. Without it, they come at random.
 func run() throws {
     let arguments = CommandLine.arguments
-    let folder = arguments.count == 3 && arguments[1] == "--pictures" ? URL(fileURLWithPath: arguments[2]) : nil
-    let testsSpeed = arguments.dropFirst().elementsEqual(["--speed"])
-    guard folder != nil || testsSpeed || arguments.count == 1 else {
-        throw Failure("Usage: coderain [--pictures <folder> | --speed]")
+    let mode = arguments.dropFirst().first
+    let folder = mode == "--pictures" && arguments.count >= 3 ? URL(fileURLWithPath: arguments[2]) : nil
+    let testsSpeed = mode == "--speed"
+    let rest = arguments.dropFirst(folder != nil ? 3 : testsSpeed ? 2 : 1)
+    let only = rest.first.flatMap { name in Structure.Kind.allCases.first { "\($0)" == name } }
+    guard rest.count == (only == nil ? 0 : 1), only == nil || folder != nil || testsSpeed else {
+        let kinds = Structure.Kind.allCases.map { "\($0)" }.joined(separator: ", ")
+        throw Failure("Usage: coderain [--pictures <folder> [kind] | --speed [kind]]\nKinds: \(kinds)")
     }
 
     func check(_ worked: Bool, _ what: String) throws {
@@ -30,7 +35,7 @@ func run() throws {
 
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
-    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : 3)
+    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : 3, only: only)
     print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
     if let folder = folder { return try savePictures(with: &renderer, to: folder) }
     if testsSpeed { return try measureSpeed(of: &renderer) }

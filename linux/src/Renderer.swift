@@ -89,13 +89,16 @@ struct Renderer {
     private var time = 0.0
     private var built: BuiltStructure?
     private var nextStructure: Double
+    private var lastStructure: Structure.Kind?
+    private let only: Structure.Kind?   // to check one kind at a time
 
     // How far the camera is past the start of the corridor, in column widths, and how long that is.
     private(set) var corridor: (passed: Double, length: Double)?
 
     // The first corridor starts to form after this many seconds.
-    init(settings: Settings, glyphs: URL, firstCorridor: Double) throws {
+    init(settings: Settings, glyphs: URL, firstCorridor: Double, only: Structure.Kind? = nil) throws {
         self.settings = settings
+        self.only = only
         nextStructure = firstCorridor
         rain = try Program(Shaders.rainVertex, Shaders.rainFragment)
         walls = try Program(Shaders.wallVertex, Shaders.wallFragment)
@@ -174,6 +177,7 @@ struct Renderer {
         use(walls)
         glBindVertexArray(built.walls)
         glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(built.structure.columns.count))
+        guard !built.structure.floor.isEmpty else { return }   // the tunnel has none
         use(floor)
         glBindVertexArray(built.floor)
         glDrawArrays(GLenum(GL_TRIANGLE_STRIP), 0, GLsizei(built.structure.floor.count))
@@ -189,8 +193,10 @@ struct Renderer {
                 nextStructure = time + .random(in: 10...15)
             }
         }
-        guard built == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
-        built = BuiltStructure(.make(.longBend, flown: progress.flown, depth: depth, path: &path))
+        guard built == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown),
+              let kind = only ?? Structure.Kind.random(after: lastStructure) else { return }
+        lastStructure = kind
+        built = BuiltStructure(.make(kind, flown: progress.flown, depth: depth, path: &path))
     }
 
     private static func makeStretches() -> (array: GLuint, buffer: GLuint) {
