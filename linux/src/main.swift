@@ -1,15 +1,15 @@
 import CSystem
 import Foundation
 
-// Usage: rain                      flies in a window until a key is pressed or it is closed
-//        rain --pictures <folder>  saves a few pictures without showing anything
-//        rain --speed              measures the drawing speed for 20 seconds without showing anything
+// Usage: coderain                      flies in a window until a key is pressed or it is closed
+//        coderain --pictures <folder>  saves a few pictures without showing anything
+//        coderain --speed              measures the drawing speed for 20 seconds without showing anything
 func run() throws {
     let arguments = CommandLine.arguments
     let folder = arguments.count == 3 && arguments[1] == "--pictures" ? URL(fileURLWithPath: arguments[2]) : nil
     let testsSpeed = arguments.dropFirst().elementsEqual(["--speed"])
     guard folder != nil || testsSpeed || arguments.count == 1 else {
-        throw Failure("Usage: rain [--pictures <folder> | --speed]")
+        throw Failure("Usage: coderain [--pictures <folder> | --speed]")
     }
 
     func check(_ worked: Bool, _ what: String) throws {
@@ -21,15 +21,16 @@ func run() throws {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 4)   // SDL_GL_CONTEXT_PROFILE_ES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0)
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24)
     let flags: SDL_WindowFlags = 0x2 | 0x20 | 0x2000      // OpenGL, resizable, high pixel density
-    guard let window = SDL_CreateWindow("Rain", 1280, 720, flags) else { return try check(false, "Cannot open a window") }
+    guard let window = SDL_CreateWindow("CodeRain", 1280, 720, flags) else { return try check(false, "Cannot open a window") }
     defer { SDL_DestroyWindow(window) }
     guard let context = SDL_GL_CreateContext(window) else { return try check(false, "OpenGL ES 3.0 is not available") }
     defer { SDL_GL_DestroyContext(context) }
 
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
-    var renderer = try Renderer(settings: Settings(), glyphs: glyphs)
+    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : 3)
     print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
     if let folder = folder { return try savePictures(with: &renderer, to: folder) }
     if testsSpeed { return try measureSpeed(of: &renderer) }
@@ -63,9 +64,10 @@ func savePictures(with renderer: inout Renderer, to folder: URL) throws {
     try drawOffScreen(width: width, height: height)
 
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    for number in 1...4 {
-        // A picture every five seconds of flight, in steps short enough to count as movement.
-        for _ in 0..<20 { renderer.draw(elapsed: 0.25, width: width, height: height, scale: 1) }
+    // How far past the start of a corridor to take each one, in column widths.
+    for (index, mark) in [-60.0, -25, 5, 30, 55, 80].enumerated() {
+        let number = index + 1
+        repeat { renderer.draw(elapsed: 0.1, width: width, height: height, scale: 1) } while renderer.corridor.map { $0.passed < mark } ?? true
         glReadPixels(0, 0, GLsizei(width), GLsizei(height), GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &pixels)
         let error = glGetError()
         guard error == GLenum(GL_NO_ERROR) else { throw Failure("OpenGL error \(error)") }
@@ -81,33 +83,45 @@ func savePictures(with renderer: inout Renderer, to folder: URL) throws {
 func measureSpeed(of renderer: inout Renderer) throws {
     let width = 1920, height = 1080
     try drawOffScreen(width: width, height: height)
-    for _ in 0..<30 { renderer.draw(elapsed: 0.1, width: width, height: height, scale: 1) }   // past the fade in
-    glFinish()
-    var times: [Double] = []
-    let start = SDL_GetTicksNS()
-    while SDL_GetTicksNS() - start < 20_000_000_000 {
-        let begun = SDL_GetTicksNS()
-        renderer.draw(elapsed: 1.0 / 60, width: width, height: height, scale: 1)
+    for place in ["open rain", "inside a corridor"] {
+        // In steps too long to look smooth, up to the place to measure.
+        var steps = 0
+        repeat {
+            renderer.draw(elapsed: 0.1, width: width, height: height, scale: 1)
+            steps += 1
+        } while place == "open rain" ? steps < 25 : renderer.corridor.map { $0.passed < 5 } ?? true
         glFinish()
-        times.append(Double(SDL_GetTicksNS() - begun) / 1e6)
+
+        var times: [Double] = []
+        let start = SDL_GetTicksNS()
+        while SDL_GetTicksNS() - start < 10_000_000_000, place == "open rain" || renderer.corridor.map({ $0.passed < $0.length }) ?? false {
+            let begun = SDL_GetTicksNS()
+            renderer.draw(elapsed: 1.0 / 60, width: width, height: height, scale: 1)
+            glFinish()
+            times.append(Double(SDL_GetTicksNS() - begun) / 1e6)
+        }
+        let error = glGetError()
+        guard error == GLenum(GL_NO_ERROR) else { throw Failure("OpenGL error \(error)") }
+        times.sort()
+        let average = times.reduce(0, +) / Double(times.count)
+        func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+        print("\(width) x \(height), \(place), \(times.count) frames: \(rounded(average)) ms each on average, "
+            + "\(rounded(times[times.count * 99 / 100])) ms for the slowest 1%, \(rounded(1000 / average)) frames a second")
     }
-    let error = glGetError()
-    guard error == GLenum(GL_NO_ERROR) else { throw Failure("OpenGL error \(error)") }
-    times.sort()
-    let average = times.reduce(0, +) / Double(times.count)
-    func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }
-    print("\(width) x \(height), \(times.count) frames: \(rounded(average)) ms each on average, "
-        + "\(rounded(times[times.count * 99 / 100])) ms for the slowest 1%, \(rounded(1000 / average)) frames a second")
 }
 
 func drawOffScreen(width: Int, height: Int) throws {
-    var buffer: GLuint = 0, picture: GLuint = 0
+    var buffer: GLuint = 0, picture: GLuint = 0, depth: GLuint = 0
     glGenRenderbuffers(1, &picture)
     glBindRenderbuffer(GLenum(GL_RENDERBUFFER), picture)
     glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_RGBA8), GLsizei(width), GLsizei(height))
+    glGenRenderbuffers(1, &depth)
+    glBindRenderbuffer(GLenum(GL_RENDERBUFFER), depth)
+    glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_DEPTH_COMPONENT24), GLsizei(width), GLsizei(height))
     glGenFramebuffers(1, &buffer)
     glBindFramebuffer(GLenum(GL_FRAMEBUFFER), buffer)
     glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_RENDERBUFFER), picture)
+    glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_DEPTH_ATTACHMENT), GLenum(GL_RENDERBUFFER), depth)
     guard glCheckFramebufferStatus(GLenum(GL_FRAMEBUFFER)) == GLenum(GL_FRAMEBUFFER_COMPLETE) else {
         throw Failure("Cannot draw off screen")
     }
@@ -116,6 +130,6 @@ func drawOffScreen(width: Int, height: Int) throws {
 do {
     try run()
 } catch {
-    FileHandle.standardError.write(Data("rain: \(error)\n".utf8))
+    FileHandle.standardError.write(Data("coderain: \(error)\n".utf8))
     exit(1)
 }

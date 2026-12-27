@@ -128,7 +128,7 @@ build folder.
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
-| `linux/` | The start of a Linux version, not usable yet. It shares `Flight.swift`, `Shot.swift`, `Structures.swift` and `Glyph.swift` |
+| `linux/` | The start of CodeRain, a Linux version that is not ready to use yet. It shares `Flight.swift`, `Shot.swift`, `Structures.swift` and `Glyph.swift` |
 
 ## How it works
 

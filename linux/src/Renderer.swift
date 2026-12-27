@@ -7,27 +7,105 @@ struct Failure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-// Flies through the rain and draws it into the current OpenGL ES context.
+// A pair of shaders, with the places of their settings.
+private final class Program {
+    private let id: GLuint
+    private var places: [String: GLint] = [:]
+
+    init(_ vertex: String, _ fragment: String) throws { id = try Renderer.link(vertex, fragment) }
+
+    func use() { glUseProgram(id) }
+
+    // OpenGL ignores a setting that this pair does not have.
+    func place(_ name: String) -> GLint {
+        if let known = places[name] { return known }
+        let place = glGetUniformLocation(id, name)
+        places[name] = place
+        return place
+    }
+}
+
+// A corridor, with its parts copied to where the graphics chip can read them.
+private final class BuiltStructure {
+    let structure: Structure
+    let walls: GLuint, hiding: GLuint, floor: GLuint
+    private var buffers: [GLuint] = []
+
+    init(_ structure: Structure) {
+        self.structure = structure
+        var arrays = [GLuint](repeating: 0, count: 3)
+        glGenVertexArrays(3, &arrays)
+        (walls, hiding, floor) = (arrays[0], arrays[1], arrays[2])
+        buffers = [GLuint](repeating: 0, count: 3)
+        glGenBuffers(3, &buffers)
+
+        fill(walls, buffers[0], structure.columns)
+        let column = GLsizei(MemoryLayout<StructureColumn>.stride)
+        for (slot, offset) in [(GLuint(0), 0), (1, 8)] {
+            glVertexAttribPointer(slot, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), column, UnsafeRawPointer(bitPattern: offset))
+        }
+        glVertexAttribIPointer(2, 2, GLenum(GL_UNSIGNED_INT), column, UnsafeRawPointer(bitPattern: 16))
+        for slot in 0..<GLuint(3) {
+            glEnableVertexAttribArray(slot)
+            glVertexAttribDivisor(slot, 1)   // one for each column, not each corner
+        }
+
+        fill(hiding, buffers[1], structure.hiding)
+        glVertexAttribPointer(0, 3, GLenum(GL_FLOAT), GLboolean(GL_FALSE), GLsizei(MemoryLayout<PackedFloat3>.stride), nil)
+        glEnableVertexAttribArray(0)
+
+        fill(floor, buffers[2], structure.floor)
+        let corner = GLsizei(MemoryLayout<FloorCorner>.stride)
+        glVertexAttribPointer(0, 3, GLenum(GL_FLOAT), GLboolean(GL_FALSE), corner, nil)
+        glVertexAttribPointer(1, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), corner, UnsafeRawPointer(bitPattern: 12))
+        glEnableVertexAttribArray(0)
+        glEnableVertexAttribArray(1)
+        glBindVertexArray(0)
+    }
+
+    deinit {
+        glDeleteBuffers(GLsizei(buffers.count), buffers)
+        glDeleteVertexArrays(3, [walls, hiding, floor])
+    }
+
+    private func fill<T>(_ array: GLuint, _ buffer: GLuint, _ items: [T]) {
+        glBindVertexArray(array)
+        glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
+        items.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STATIC_DRAW)) }
+    }
+}
+
+// Flies through the rain and draws it into the current OpenGL ES context, which needs a depth buffer.
 struct Renderer {
     private static let viewSlope = 0.577   // half the screen height per unit of distance: 60 degrees
 
     private let settings: Settings
-    private let program: GLuint
+    private let rain, walls, floor, hiding: Program
+    private let noBuffers: GLuint   // the rain's shader works everything out, but drawing needs a vertex array
     private let glyphCount: Int
-    private let path = CameraPath()
+    private var path = CameraPath()
     private let seed = UInt32.random(in: 0..<100_000)
     private var progress = Progress()
     private var time = 0.0
+    private var built: BuiltStructure?
+    private var nextStructure: Double
 
-    init(settings: Settings, glyphs: URL) throws {
+    // How far the camera is past the start of the corridor, in column widths, and how long that is.
+    private(set) var corridor: (passed: Double, length: Double)?
+
+    // The first corridor starts to form after this many seconds.
+    init(settings: Settings, glyphs: URL, firstCorridor: Double) throws {
         self.settings = settings
-        program = try Self.link(Shaders.rainVertex, Shaders.rainFragment)
+        nextStructure = firstCorridor
+        rain = try Program(Shaders.rainVertex, Shaders.rainFragment)
+        walls = try Program(Shaders.wallVertex, Shaders.wallFragment)
+        floor = try Program(Shaders.floorVertex, Shaders.floorFragment)
+        hiding = try Program(Shaders.hidingVertex, Shaders.hidingFragment)
         glyphCount = try Self.loadGlyphs(glyphs)
 
-        // There are no buffers, as the shader works everything out, but drawing needs a vertex array.
         var vertices: GLuint = 0
         glGenVertexArrays(1, &vertices)
-        glBindVertexArray(vertices)
+        noBuffers = vertices
         // Light adds up, so everything can be drawn in any order without sorting.
         glEnable(GLenum(GL_BLEND))
         glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE))
@@ -36,14 +114,17 @@ struct Renderer {
     // `scale` is the number of pixels per point.
     mutating func draw(elapsed: Double, width: Int, height: Int, scale: Double) {
         time += min(max(elapsed, 0), 0.25)   // after a pause, carry on from where we were
-        progress.advance(to: time, along: path, settings: settings, isSteady: false, flight: 1)
-
-        let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
-        let view = CameraView(pose: pose, flown: progress.flown, bulletTime: nil, now: time)
+        // The usual drift in speed would rush the bends, so it stops a while before they begin.
+        let isNear = built.map { $0.structure.forward - progress.flown / CameraPath.secondsPerDepth < 0.5 } ?? false
+        progress.advance(to: time, along: path, settings: settings, isSteady: isNear, flight: 1)
         let aspect = Double(width) / Double(height)
         let focal = Double(height) / 2 / Self.viewSlope
         let normalDistance = focal / (settings.cellWidth * scale)   // where characters appear at their set size
         let depth = normalDistance * 3
+        updateStructure(depth: depth)
+        let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
+        let view = CameraView(pose: pose, flown: progress.flown, bulletTime: nil, now: time)
+        corridor = built.map { ((view.forward - $0.structure.forward) * depth, $0.structure.length) }
         // Wide enough for the camera's turns. The limit keeps this sensible on ultrawide screens.
         let turned = BulletTime.widestSwing
         let halfWidth = depth * (tan(min(atan(Self.viewSlope * aspect) + turned, 1.36)) - tan(turned) + 0.25)
@@ -52,30 +133,73 @@ struct Renderer {
 
         glViewport(0, 0, GLsizei(width), GLsizei(height))
         glClearColor(settings.backdrop.x, settings.backdrop.y, settings.backdrop.z, 1)
-        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
-        glUseProgram(program)
+        glDepthMask(GLboolean(GL_TRUE))
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT) | GLbitfield(GL_DEPTH_BUFFER_BIT))
+
         let camera = Self.cameraMatrix(view, focal: focal, width: width, height: height, near: normalDistance * 0.05)
-        glUniformMatrix4fv(place("camera"), 1, GLboolean(GL_FALSE), camera)
-        glUniform3f(place("trailColour"), settings.trail.x, settings.trail.y, settings.trail.z)
-        glUniform3f(place("accent"), settings.accent.x, settings.accent.y, settings.accent.z)
-        glUniform2f(place("facing"), sin(view.yaw), cos(view.yaw))
-        glUniform1f(place("depth"), Float(depth))
-        glUniform1f(place("halfWidth"), Float(halfWidth))
-        glUniform1f(place("sideways"), Float(view.sideways * depth))
-        glUniform1f(place("rise"), Float(-view.height * depth))
-        glUniform1f(place("travel"), Float(view.forward - lap))
-        glUniform1f(place("fallen"), Float(progress.fallen))
-        glUniform1f(place("time"), Float(time))
-        glUniform1f(place("fade"), Float(min(time / 1.5, 1)))
-        glUniform1ui(place("lap"), GLuint(truncatingIfNeeded: Int(lap)))
-        glUniform1ui(place("columns"), GLuint(columns))
-        glUniform1ui(place("repeats"), GLuint(repeats))
-        glUniform1ui(place("seed"), seed)
-        glUniform1ui(place("glyphs"), GLuint(glyphCount))
+        let origin = built?.structure.origin(from: view) ?? SIMD3(0, Float(-view.height * depth), 0)
+        func use(_ program: Program) {
+            program.use()
+            glUniformMatrix4fv(program.place("camera"), 1, GLboolean(GL_FALSE), camera)
+            glUniform3f(program.place("origin"), origin.x, origin.y, origin.z)
+            glUniform3f(program.place("trailColour"), settings.trail.x, settings.trail.y, settings.trail.z)
+            glUniform3f(program.place("accent"), settings.accent.x, settings.accent.y, settings.accent.z)
+            glUniform2f(program.place("facing"), sin(view.yaw), cos(view.yaw))
+            glUniform1f(program.place("depth"), Float(depth))
+            glUniform1f(program.place("fallen"), Float(progress.fallen))
+            glUniform1f(program.place("time"), Float(time))
+            glUniform1f(program.place("fade"), Float(min(time / 1.5, 1)))
+            glUniform1ui(program.place("seed"), seed)
+            glUniform1ui(program.place("glyphs"), GLuint(glyphCount))
+        }
+
+        // Surfaces first, so that they hide what is behind them. Characters never hide each other.
+        if let built = built {
+            glEnable(GLenum(GL_DEPTH_TEST))
+            use(hiding)
+            glBindVertexArray(built.hiding)
+            glDrawArrays(GLenum(GL_TRIANGLES), 0, GLsizei(built.structure.hiding.count))
+        } else {
+            glDisable(GLenum(GL_DEPTH_TEST))   // costs time, and nothing is hidden in open rain
+        }
+        glDepthMask(GLboolean(GL_FALSE))
+
+        use(rain)
+        let gap = built?.structure.gap(from: view) ?? .zero
+        glUniform2f(rain.place("gap"), gap.x, gap.y)
+        glUniform1f(rain.place("clearWidth"), Float(Structure.clearWidth))
+        if let built = built { glUniform1fv(rain.place("centres"), GLsizei(Structure.centreCount), built.structure.centres) }
+        glUniform1f(rain.place("halfWidth"), Float(halfWidth))
+        glUniform1f(rain.place("sideways"), Float(view.sideways * depth))
+        glUniform1f(rain.place("travel"), Float(view.forward - lap))
+        glUniform1ui(rain.place("lap"), GLuint(truncatingIfNeeded: Int(lap)))
+        glUniform1ui(rain.place("columns"), GLuint(columns))
+        glUniform1ui(rain.place("repeats"), GLuint(repeats))
+        glBindVertexArray(noBuffers)
         glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(columns * 2 * repeats))
+
+        guard let built = built else { return }
+        use(walls)
+        glBindVertexArray(built.walls)
+        glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(built.structure.columns.count))
+        use(floor)
+        glBindVertexArray(built.floor)
+        glDrawArrays(GLenum(GL_TRIANGLE_STRIP), 0, GLsizei(built.structure.floor.count))
     }
 
-    private func place(_ name: String) -> GLint { glGetUniformLocation(program, name) }
+    // Now and then the rain ahead lines up into something to fly through.
+    private mutating func updateStructure(depth: Double) {
+        if let current = built?.structure {
+            // A new character or screen size changes the scale, so it would no longer fit the path.
+            let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth
+            if isPassed || current.depth != depth {
+                built = nil
+                nextStructure = time + .random(in: 10...15)
+            }
+        }
+        guard built == nil, time >= nextStructure, !path.isOnDetour(at: progress.flown) else { return }
+        built = BuiltStructure(.make(.longBend, flown: progress.flown, depth: depth, path: &path))
+    }
 
     // How often one drop can come up in the height of the view. It repeats every 60 rows at least,
     // and is 34 long at most. When the camera turns, columns at one side are further from it.
@@ -99,7 +223,7 @@ struct Renderer {
         return (turned + [0, 0, -near, 0]).map { Float($0) }
     }
 
-    private static func link(_ vertex: String, _ fragment: String) throws -> GLuint {
+    fileprivate static func link(_ vertex: String, _ fragment: String) throws -> GLuint {
         let program = glCreateProgram()
         for (kind, source) in [(GL_VERTEX_SHADER, vertex), (GL_FRAGMENT_SHADER, fragment)] {
             let shader = glCreateShader(GLenum(kind))
