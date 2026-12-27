@@ -1,0 +1,4 @@
+module CSystem [system] {
+  header "system.h"
+  export *
+}

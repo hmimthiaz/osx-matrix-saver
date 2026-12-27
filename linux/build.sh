@@ -1,0 +1,16 @@
+#!/bin/bash
+# Builds the Linux version into build/linux, or the folder in $OUT. Runs on Ubuntu, or inside the
+# image from linux/Dockerfile.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+OUT="${OUT:-build/linux}"
+mkdir -p "$OUT"
+python3 linux/make-glyphs.py "$OUT/glyphs.pgm"
+swiftc -swift-version 5 -O -wmo -parse-as-library -module-name simd \
+  -emit-module -emit-module-path "$OUT/simd.swiftmodule" -emit-library -static linux/simd/simd.swift -o "$OUT/libsimd.a"
+# Swift links threads itself and does not know -pthread.
+SDL=$(pkg-config --libs --static sdl3 | sed 's/-pthread//g')
+swiftc -swift-version 5 -O -wmo -static-stdlib -module-name Rain -I linux/CSystem -I "$OUT" -L "$OUT" \
+  src/{Flight,Shot,Structures,Glyph}.swift linux/src/*.swift \
+  -lsimd -lGLESv2 $SDL -o "$OUT/rain"
+echo "Built $OUT/rain"
