@@ -93,7 +93,7 @@ enum Scene {
 }
 
 // Flies through the rain and draws it into the current OpenGL ES context, which needs a depth buffer.
-struct Renderer {
+final class Renderer {
     private static let viewSlope = 0.577   // half the screen height per unit of distance: 60 degrees
 
     private let settings: Settings
@@ -123,6 +123,11 @@ struct Renderer {
     private var nextShot: Double
     private var targetAppeared: Double?       // when something appeared for the next bullet to hit
     private static let targetTime = 2.6       // how long before the bullet it appears
+    private var ran = 0.0                     // seconds since the start, pauses included
+    private var reach = SIMD2<Double>.zero    // half the width and height of the view, one unit of distance away
+    private var frame = CGRect.zero
+    var desktopFrame: CGRect?                 // its place among the other screens, if it covers one
+    var others: [Unowned] = []                // the other screens
 
     // Seconds since the clock or the message began, or since the explosion or the shot.
     var age: Double? {
@@ -164,9 +169,10 @@ struct Renderer {
     }
 
     // `scale` is the number of pixels per point.
-    mutating func draw(elapsed: Double, width: Int, height: Int, scale: Double) {
+    func draw(elapsed: Double, width: Int, height: Int, scale: Double) {
         let step = min(max(elapsed, 0), 0.25)   // after a pause, carry on from where we were
         now += step
+        ran += elapsed
         time += step * (bulletTime?.clockRate(at: now) ?? 1) * (show.map { $0.act.clockRate(at: now - $0.begun) } ?? 1)
             * (sight.map { $0.shot.clockRate(at: now - $0.begun) } ?? 1)
         updateShow()
@@ -179,14 +185,14 @@ struct Renderer {
         let normalDistance = focal / (settings.cellWidth * scale)   // where characters appear at their set size
         let depth = normalDistance * 3
         updateStructure(depth: depth)
-        let reach = SIMD2(Self.viewSlope * aspect, Self.viewSlope)
-        updateShot(in: CGRect(x: 0, y: 0, width: Double(width) / scale, height: Double(height) / scale), reach: reach)
-        updateSurprises(reach: reach)
+        reach = SIMD2(Self.viewSlope * aspect, Self.viewSlope)
+        frame = desktopFrame ?? CGRect(x: 0, y: 0, width: Double(width) / scale, height: Double(height) / scale)
+        updateShot()
+        updateSurprises()
         let pose = path.pose(at: time, distance: progress.flown, flySpeed: settings.flySpeed)
         let view = CameraView(pose: pose, flown: progress.flown, bulletTime: bulletTime, now: now)
         camera = view
-        let (fallen, rainSpeed, moment) = (progress.fallen, settings.rainSpeed, now)
-        sight?.follow(view, fallen: fallen, rainSpeed: rainSpeed, now: moment)
+        sight?.follow(view, fallen: progress.fallen, rainSpeed: settings.rainSpeed, now: now)
         let shot = sight?.uniforms(from: view, viewSlope: Self.viewSlope, depth: Float(depth), rainSpeed: settings.rainSpeed, now: now)
             ?? ShotUniforms()
         corridor = built.map { ((view.forward - $0.structure.forward) * depth, $0.structure.length) }
@@ -283,7 +289,7 @@ struct Renderer {
     }
 
     // Now and then the rain gives way to a typed message or the time.
-    private mutating func updateShow() {
+    private func updateShow() {
         if let current = show, now - current.begun > current.act.length {
             show = nil
             rest(for: 2...5)
@@ -304,15 +310,14 @@ struct Renderer {
 
     private var isQuiet: Bool { now < quietUntil }
 
-    private mutating func rest(for seconds: ClosedRange<Double>) {
+    private func rest(for seconds: ClosedRange<Double>) {
         quietUntil = max(quietUntil, now + .random(in: seconds))
     }
 
     // Now and then a box or a ball appears, and explodes.
-    private mutating func updateSurprises(reach: SIMD2<Double>) {
+    private func updateSurprises() {
         if !surprises.isEmpty {
-            let (moment, shotAge) = (time, self.shotAge)
-            surprises.removeAll { $0.isFinished(at: moment, shotAge: shotAge) }
+            surprises.removeAll { $0.isFinished(at: time, shotAge: shotAge) }
             if surprises.isEmpty { rest(for: 2...5) }
         }
         if let current = bulletTime, now - current.begun > BulletTime.length { bulletTime = nil }
@@ -349,7 +354,7 @@ struct Renderer {
         }
     }
 
-    private mutating func explode(_ it: Surprise) {
+    private func explode(_ it: Surprise) {
         if it.kind == .smith { takeover = Takeover(born: time, forward: it.forward, sideways: it.sideways) }
         if it.slowsTime, bulletTime == nil {
             // Swing back across the path's own turn, so the view never turns too far.
@@ -367,14 +372,14 @@ struct Renderer {
         surprises.isEmpty && bulletTime == nil && takeover == nil && show == nil && built == nil && sight == nil && !isQuiet
     }
 
-    private mutating func updateShot(in frame: CGRect, reach: SIMD2<Double>) {
+    private func updateShot() {
         if let current = sight, now - current.begun > current.shot.length {
             sight = nil
             clearTarget()   // in case the bullet never reached it
             rest(for: 2...5)
         }
         if let appeared = targetAppeared, now - appeared > 30 { clearTarget() }
-        if isShotDue { fireShot(across: frame, reach: reach) }
+        if isShotDue { fireShot() }
         guard let shot = sight?.shot, let age = shotAge, let frame = sight?.frame else { return }
 
         if let show = show, let clock = show.act as? ClockFace, clock.hit == nil, age >= Shot.aims {
@@ -382,11 +387,11 @@ struct Renderer {
             let middle = SIMD2(Double(frame.midX), Double(frame.midY))
             aimed.aim(at: middle + SIMD2(Double(frame.width) * .random(in: -0.15...0.15), Double(frame.height) * .random(in: -0.06...0.06)),
                       away: aimed.away, isGold: true)
-            sight?.shot = aimed
+            share(aimed)
             clock.hit = ClockFace.Hit(shot: aimed, fired: now - age - show.begun, frame: frame)
         }
 
-        // A bullet meant for a box or a ball.
+        // A bullet meant for a box or a ball on this screen.
         guard let camera = camera, let target = surprises.firstIndex(where: { !$0.hasExploded }) else { return }
         if let strikes = shot.strikes {
             guard age >= strikes else { return }
@@ -400,40 +405,72 @@ struct Renderer {
             var aimed = shot
             aimed.aim(at: SIMD2(Double(frame.midX), Double(frame.midY)) + SIMD2(place.x, place.y) / place.z * points, away: place.z,
                       isGold: it.kind == .neo)   // so it stands out from what it hits
-            sight?.shot = aimed
+            share(aimed)
         }
     }
 
-    // Now and then something for the bullet to hit appears first.
-    private mutating func fireShot(across frame: CGRect, reach: SIMD2<Double>) {
-        if let appeared = targetAppeared {
-            guard now - appeared >= Self.targetTime else { return }
-            targetAppeared = nil
+    // Gives every screen that a bullet crosses its new line.
+    private func share(_ aimed: Shot) {
+        for other in others where other.renderer.sight?.shot.seed == aimed.seed { other.renderer.sight?.shot = aimed }
+        sight?.shot = aimed
+    }
+
+    // Fires one bullet across every screen that stands beside this one. Waits if any of them is
+    // busy, as a bullet that vanished between screens would look wrong. Now and then something for
+    // it to hit appears on one of them first.
+    private func fireShot() {
+        var row = [self] + others.map(\.renderer).filter { $0.isBeside(self) }
+        let aimed = row.first { $0.targetAppeared != nil }
+        if let target = aimed {
+            guard target.now - target.targetAppeared! >= Self.targetTime else { return }
+            target.targetAppeared = nil
         } else {
-            guard isOpenRain else { return }
-            if addTarget(reach: reach) { return }
+            guard row.allSatisfy(\.isOpenRain) else { return }
+            var needsTarget = Int.random(in: 0..<3) == 0
+            switch only {
+            case .bullet?: needsTarget = false
+            case .bulletBox?, .bulletBall?, .bulletClock?: needsTarget = true
+            default: break
+            }
+            if needsTarget {
+                for screen in row { screen.nextShot = screen.now }   // so nothing else starts on any of them
+                row.randomElement()!.addTarget()
+                return
+            }
         }
-        guard let shot = Shot(across: [frame], viewSlope: Self.viewSlope) else { return }
-        sight = Shot.Sight(shot, begun: now, frame: frame)
-        nextShot = now + (only == nil ? .random(in: 600...900) : 1)
+        var shot = Shot(across: row.map(\.frame), viewSlope: Self.viewSlope)
+        if shot == nil {   // the screens stand too unevenly to share one
+            row = row.filter { $0 === (aimed ?? self) }
+            shot = Shot(across: row.map(\.frame), viewSlope: Self.viewSlope)
+        }
+        guard let shot = shot else { return }
+        let pause = only == nil ? Double.random(in: 600...900) : 1
+        for screen in row {
+            // Each screen keeps its own time, last updated at its own latest frame.
+            screen.sight = Shot.Sight(shot, begun: screen.now + ran - screen.ran, frame: screen.frame)
+            screen.nextShot = screen.now + pause
+        }
     }
 
-    private mutating func clearTarget() {
+    private func isBeside(_ other: Renderer) -> Bool {
+        let shared = min(frame.maxY, other.frame.maxY) - max(frame.minY, other.frame.minY)
+        return (frame.minX >= other.frame.maxX || frame.maxX <= other.frame.minX) && shared > min(frame.height, other.frame.height) / 2
+    }
+
+    private func clearTarget() {
         targetAppeared = nil
         surprises.removeAll { !$0.hasExploded && $0.fuse == Surprise.waits }
         if let clock = show?.act as? ClockFace, clock.length == .infinity { show = nil }
     }
 
-    private mutating func addTarget(reach: SIMD2<Double>) -> Bool {
-        var isAimed = Int.random(in: 0..<3) == 0, isClock = Int.random(in: 0..<3) == 0, kind = Surprise.Kind.allCases.randomElement()!
+    private func addTarget() {
+        var isClock = Int.random(in: 0..<3) == 0, kind = Surprise.Kind.allCases.randomElement()!
         switch only {
-        case .bullet?: isAimed = false
-        case .bulletBox?: (isAimed, isClock, kind) = (true, false, .neo)
-        case .bulletBall?: (isAimed, isClock, kind) = (true, false, .smith)
-        case .bulletClock?: (isAimed, isClock) = (true, true)
+        case .bulletBox?: (isClock, kind) = (false, .neo)
+        case .bulletBall?: (isClock, kind) = (false, .smith)
+        case .bulletClock?: isClock = true
         default: break
         }
-        guard isAimed else { return false }
         targetAppeared = now
         if isClock {
             show = (now, ClockFace(waits: true))
@@ -442,7 +479,6 @@ struct Renderer {
             surprises = [Surprise(kind, across: .random(in: -0.5...0.5), fuse: Self.targetTime + 0.5, waits: true, slowsTime: false,
                                   at: time, flown: progress.flown, along: path, flySpeed: settings.flySpeed, reach: reach)]
         }
-        return true
     }
 
     private func set(_ shot: ShotUniforms, in program: Program) {
@@ -477,7 +513,7 @@ struct Renderer {
     }
 
     // Now and then the rain ahead lines up into something to fly through.
-    private mutating func updateStructure(depth: Double) {
+    private func updateStructure(depth: Double) {
         if let current = built?.structure {
             // A new character or screen size changes the scale, so it would no longer fit the path.
             let isPassed = progress.flown / CameraPath.secondsPerDepth > current.forward + (current.length + 6) / current.depth

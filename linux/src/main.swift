@@ -1,70 +1,65 @@
 import CSystem
 import Foundation
 
-// Usage: coderain [scene]              flies in a window until a key is pressed or it is closed
-//        coderain --pictures <folder> [scene]  saves a few pictures without showing anything
-//        coderain --speed [scene]      measures the drawing speed for 20 seconds without showing anything
-// The scene is a corridor, the street, the clock, a message, what explodes, or bullets, over and over. Without it, everything comes at random.
+// Usage: coderain [scene]                       covers every display until a key is pressed or the mouse moves
+//        coderain --window [scene]              flies in a window instead
+//        coderain --on, --off                  starts by itself when the computer is left alone, or no longer does
+//        coderain --idle [seconds]              waits in the background, which is what --on sets up
+//        coderain --pictures <folder> [scene]   saves a few pictures without showing anything
+//        coderain --speed [scene]               measures the drawing speed for 20 seconds without showing anything
+// The scene is a corridor, the street, the clock, a message, what explodes, or bullets, over and over. Without it,
+// everything comes at random.
 func run() throws {
-    let arguments = CommandLine.arguments
-    let mode = arguments.dropFirst().first
-    let folder = mode == "--pictures" && arguments.count >= 3 ? URL(fileURLWithPath: arguments[2]) : nil
-    let testsSpeed = mode == "--speed"
-    let rest = arguments.dropFirst(folder != nil ? 3 : testsSpeed ? 2 : 1)
+    var rest = Array(CommandLine.arguments.dropFirst())
+    let mode = rest.first?.hasPrefix("--") == true ? rest.removeFirst() : ""
+    switch (mode, rest.count) {
+    case ("--on", 0): return try Idle.turnOn()
+    case ("--off", 0): return try Idle.turnOff()
+    case ("--idle", 0): return try Idle.watch(wait: Idle.usualWait)
+    case ("--idle", 1):
+        guard let wait = Double(rest[0]), (1...86_400).contains(wait) else { throw Failure("\(rest[0]) is not a number of seconds") }
+        return try Idle.watch(wait: wait)
+    default: break
+    }
+    var folder: URL?
+    if mode == "--pictures", !rest.isEmpty { folder = URL(fileURLWithPath: rest.removeFirst()) }
     let only = rest.first.flatMap { name in Scene.all.first { $0.name == name }?.scene }
-    guard rest.count == (only == nil ? 0 : 1) else {
-        let kinds = Scene.all.map(\.name).joined(separator: ", ")
-        throw Failure("Usage: coderain [scene] | --pictures <folder> [scene] | --speed [scene]\nScenes: \(kinds)")
+    let isKnown = ["", "--window", "--speed"].contains(mode) || folder != nil
+    guard isKnown, rest.count == (only == nil ? 0 : 1) else {
+        throw Failure("Usage: coderain [--window | --speed | --pictures <folder>] [scene]\n       coderain --on | --off | --idle [seconds]\nScenes: \(Scene.all.map(\.name).joined(separator: ", "))")
     }
 
-    func check(_ worked: Bool, _ what: String) throws {
-        if !worked { throw Failure("\(what): \(String(cString: SDL_GetError()))") }
-    }
-    if folder != nil || testsSpeed { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen") }
+    let isHidden = mode == "--speed" || folder != nil
+    if isHidden { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen") }
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")   // the focus is only ever on one display
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1")        // or the desktop would no longer lock
     try check(SDL_Init(SDL_InitFlags(SDL_INIT_VIDEO)), "Cannot start the display")
     defer { SDL_Quit() }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 4)   // SDL_GL_CONTEXT_PROFILE_ES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0)
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24)
-    let flags: SDL_WindowFlags = 0x2 | 0x20 | 0x2000      // OpenGL, resizable, high pixel density
-    guard let window = SDL_CreateWindow("CodeRain", 1280, 720, flags) else { return try check(false, "Cannot open a window") }
-    defer { SDL_DestroyWindow(window) }
-    guard let context = SDL_GL_CreateContext(window) else { return try check(false, "OpenGL ES 3.0 is not available") }
-    defer { SDL_GL_DestroyContext(context) }
 
     let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
         .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
-    var renderer = try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: testsSpeed ? 25 : folder != nil ? 3 : .random(in: 5...15), only: only)
-    print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
-    if let folder = folder { return try savePictures(with: &renderer, to: folder, of: only) }
-    if testsSpeed { return try measureSpeed(of: &renderer, in: only) }
+    func make(firstCorridor: Double) throws -> Renderer {
+        try Renderer(settings: Settings(), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
+    }
+    guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 
-    SDL_GL_SetSwapInterval(1)
-    var last = SDL_GetTicksNS(), counted = last, frames = 0
-    while true {
-        var event = SDL_Event()
-        while SDL_PollEvent(&event) {
-            if event.type == SDL_EVENT_QUIT.rawValue || event.type == SDL_EVENT_KEY_DOWN.rawValue { return }
-        }
-        var width: Int32 = 0, height: Int32 = 0
-        SDL_GetWindowSizeInPixels(window, &width, &height)
-        let now = SDL_GetTicksNS()
-        if width > 0 && height > 0 {
-            renderer.draw(elapsed: Double(now - last) / 1e9, width: Int(width), height: Int(height),
-                          scale: Double(SDL_GetWindowDisplayScale(window)))
-        }
-        last = now
-        try check(SDL_GL_SwapWindow(window), "Cannot show the picture")
-        frames += 1
-        if now - counted >= 5_000_000_000 {
-            print("\(width) x \(height): \(Int((Double(frames) * 1e9 / Double(now - counted)).rounded())) frames a second")
-            (counted, frames) = (now, 0)
-        }
+    guard let window = SDL_CreateWindow("CodeRain", 1280, 720, 0x2) else { return try check(false, "Cannot open a window") }   // OpenGL
+    defer { SDL_DestroyWindow(window) }
+    guard let context = SDL_GL_CreateContext(window) else { return try check(false, "OpenGL ES 3.0 is not available") }
+    defer { SDL_GL_DestroyContext(context) }
+    print("Drawing with \(String(cString: glGetString(GLenum(GL_RENDERER))))")
+    if let folder = folder {
+        try savePictures(with: make(firstCorridor: 3), to: folder, of: only)
+    } else {
+        try measureSpeed(of: make(firstCorridor: 25), in: only)
     }
 }
 
-func savePictures(with renderer: inout Renderer, to folder: URL, of scene: Scene?) throws {
+func savePictures(with renderer: Renderer, to folder: URL, of scene: Scene?) throws {
     let width = 1280, height = 720
     try drawOffScreen(width: width, height: height)
 
@@ -95,7 +90,7 @@ func savePictures(with renderer: inout Renderer, to folder: URL, of scene: Scene
 }
 
 // Draws 1080p frames one at a time, waiting for each to finish, as fast as the graphics chip allows.
-func measureSpeed(of renderer: inout Renderer, in scene: Scene?) throws {
+func measureSpeed(of renderer: Renderer, in scene: Scene?) throws {
     let isShow: Bool
     switch scene {
     case .clock?, .message?, .box?, .ball?, .duel?, .explosions?, .bullet?, .bulletBox?, .bulletBall?, .bulletClock?, .bullets?: isShow = true

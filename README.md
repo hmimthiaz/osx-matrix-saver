@@ -128,7 +128,7 @@ build folder.
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
-| `linux/` | CodeRain, a Linux version that is not ready to use yet: it draws everything the Mac version does, but only in a window. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Structures.swift` and `Glyph.swift` |
+| `linux/` | CodeRain, a Linux version that is not ready to use yet: it draws everything the Mac version does, on every display, but it has no options or installer yet. `coderain --on` makes it start by itself on GNOME when the computer has been left alone for 2 minutes. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Structures.swift` and `Glyph.swift` |
 
 ## How it works
 
