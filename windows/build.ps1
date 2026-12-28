@@ -1,4 +1,4 @@
-# Builds the Windows test into build\windows. See windows\README.md for what has to be installed first.
+# Builds the Windows version into build\windows. See windows\README.md for what has to be installed first.
 param(
     [string]$Vcpkg = "$env:USERPROFILE\vcpkg",
     [string]$Triplet = $(if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64-windows" } else { "x64-windows" })
@@ -24,9 +24,12 @@ Invoke-Swift -swift-version 5 -O -wmo -parse-as-library -module-name simd `
 
 $shared = "Flight", "Shot", "Structures", "Glyph", "Shows", "Settings" | ForEach-Object { "src\$_.swift" }
 $linux = "ClockDigits", "main", "Rain", "Renderer", "Screen", "SettingsFile", "Shaders" | ForEach-Object { "linux\src\$_.swift" }
-Invoke-Swift -swift-version 5 -O -wmo -module-name CodeRain -I windows\CSystem -Xcc "-I$libraries\include" -I $out `
-    @shared @linux windows\src\Missing.swift `
-    -L $out -L "$libraries\lib" -lsimd "-l$($gles.BaseName)" -lSDL3 -o "$out\coderain.exe"
+Invoke-Swift -swift-version 5 -O -wmo -c -module-name CodeRain -I windows\CSystem -Xcc "-I$libraries\include" -I $out `
+    @shared @linux windows\src\Missing.swift windows\src\ScreenSaver.swift -o "$out\coderain.obj"
+$link = "$out\coderain.obj", "-L", $out, "-L", "$libraries\lib", "-lsimd", "-l$($gles.BaseName)", "-lSDL3", "-luser32"
+Invoke-Swift @link -o "$out\coderain.exe"
+# The same program without a console window, which would otherwise flash up with the screensaver.
+Invoke-Swift @link -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup -o "$out\coderain.scr"
 
 Copy-Item "$libraries\bin\*.dll" $out
-Write-Host "Built $out\coderain.exe"
+Write-Host "Built $out\coderain.exe and coderain.scr"

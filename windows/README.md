@@ -1,7 +1,9 @@
-# The Windows test
+# The Windows version, in progress
 
-This is a test, not a Windows version. It finds out whether CodeRain's drawing code works on Windows. It has no
-screensaver file, options window or installer. **It has not been built or run on Windows yet.**
+This is not ready for general use. The drawing code works on one Windows PC with Intel UHD 770 graphics, where it
+drew more than 500 frames a second at 1920 x 1080. No other graphics card has been tried yet.
+
+`coderain.scr` is the screensaver, and is being tested. There is no options window or installer yet.
 
 It compiles the shared files in `src/` and most of `linux/src/`. ANGLE translates OpenGL ES to Direct3D.
 
@@ -56,4 +58,5 @@ mkdir pictures
 - Try a corridor, the street, the clock, a message, an explosion and a bullet.
 - Write down the Windows version, the graphics card and the speeds.
 
-If Swift, ANGLE or the drawing cannot be made to work without large changes, stop there.
+`windows\check.ps1` starts the screensaver with `/p` and `/s`, as Windows does, and GitHub runs it after every build.
+To try it yourself, right-click `coderain.scr` and choose Install.

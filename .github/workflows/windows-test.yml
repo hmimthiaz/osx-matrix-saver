@@ -82,7 +82,7 @@ jobs:
         run: |
           $pack = "CodeRain-test"
           New-Item -ItemType Directory $pack | Out-Null
-          Copy-Item build\windows\coderain.exe, build\windows\glyphs.pgm, build\windows\*.dll $pack
+          Copy-Item build\windows\coderain.exe, build\windows\coderain.scr, build\windows\glyphs.pgm, build\windows\*.dll $pack
           $core = $env:PATH -split ";" | Where-Object { $_ -and (Test-Path "$_\swiftCore.dll") } | Select-Object -First 1
           if (-not $core) { throw "Cannot find Swift's own files" }
           Copy-Item "$core\*.dll" $pack
@@ -105,7 +105,11 @@ jobs:
             .\CodeRain-test\coderain.exe --pictures "pictures\$scene" $scene
             if ($LASTEXITCODE -ne 0) { throw "Drawing the $scene failed with $LASTEXITCODE" }
           }
+      - name: Start the screensaver as Windows does
+        timeout-minutes: 5
+        run: .\windows\check.ps1 -Program CodeRain-test\coderain.scr -Pictures pictures
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: pictures
           path: pictures

@@ -14,6 +14,14 @@ let version = "0.9.0"
 // everything comes at random.
 func run() throws {
     var rest = Array(CommandLine.arguments.dropFirst())
+    #if os(Windows)
+    let call = WindowsCall(CommandLine.arguments)
+    switch call {
+    case .options?: return try openOptions()
+    case .show?, .preview?: rest = []
+    case nil: break
+    }
+    #endif
     let mode = rest.first?.hasPrefix("--") == true ? rest.removeFirst() : ""
     switch (mode, rest.count) {
     case ("--on", 0): return try Idle.turnOn()
@@ -58,6 +66,9 @@ func run() throws {
         let isTest = folder != nil || mode == "--speed"   // the same for everyone, whatever their options
         return try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
     }
+    #if os(Windows)
+    if case .preview(let parent)? = call { return try fly(inside: parent) { try make(firstCorridor: .random(in: 5...15)) } }
+    #endif
     if mode.isEmpty { Idle.announceRain() }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 
@@ -160,6 +171,6 @@ func drawOffScreen(width: Int, height: Int) throws {
 do {
     try run()
 } catch {
-    FileHandle.standardError.write(Data("coderain: \(error)\n".utf8))
+    try? FileHandle.standardError.write(contentsOf: Data("coderain: \(error)\n".utf8))   // a Windows screensaver has none
     exit(1)
 }
