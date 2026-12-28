@@ -39,7 +39,11 @@ func run() throws {
     }
 
     let isHidden = mode == "--speed" || mode == "--preview" || folder != nil
+    #if os(Windows)
+    SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1")   // ANGLE, as not every Windows driver has OpenGL ES
+    #else
     if isHidden { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen") }
+    #endif
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0")   // the focus is only ever on one display
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1", SDL_HINT_OVERRIDE)   // or the desktop would no longer lock
     try check(SDL_Init(SDL_InitFlags(SDL_INIT_VIDEO)), "Cannot start the display")
@@ -49,8 +53,7 @@ func run() throws {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0)
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24)
 
-    let glyphs = URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath()
-        .deletingLastPathComponent().appendingPathComponent("glyphs.pgm")
+    let glyphs = URL(fileURLWithPath: String(cString: SDL_GetBasePath())).appendingPathComponent("glyphs.pgm")
     func make(firstCorridor: Double) throws -> Renderer {
         let isTest = folder != nil || mode == "--speed"   // the same for everyone, whatever their options
         return try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
@@ -58,7 +61,7 @@ func run() throws {
     if mode.isEmpty { Idle.announceRain() }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 
-    guard let window = SDL_CreateWindow("CodeRain", 1280, 720, 0x2) else { return try check(false, "Cannot open a window") }   // OpenGL
+    guard let window = SDL_CreateWindow("CodeRain", 1280, 720, 0xA) else { return try check(false, "Cannot open a window") }   // OpenGL, hidden
     defer { SDL_DestroyWindow(window) }
     guard let context = SDL_GL_CreateContext(window) else { return try check(false, "OpenGL ES 3.0 is not available") }
     defer { SDL_GL_DestroyContext(context) }

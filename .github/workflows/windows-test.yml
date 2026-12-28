@@ -1,0 +1,112 @@
+# Builds the Windows test, and packs it with everything it needs to run. See windows/README.md.
+name: Windows test
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+concurrency:
+  group: windows-test
+  cancel-in-progress: true
+
+jobs:
+  glyphs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk-extra fonts-noto-mono python3-pil
+      - run: /usr/bin/python3 linux/make-glyphs.py glyphs.pgm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: glyphs
+          path: glyphs.pgm
+          if-no-files-found: error
+
+  build:
+    needs: glyphs
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      SWIFT: 6.4.4
+      TRIPLET: x64-windows-release
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look for SDL and ANGLE from an earlier build
+        id: libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: C:\vcpkg\installed
+          key: libraries-x64-windows-release-1
+      - name: Build SDL and ANGLE
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: |
+          C:\vcpkg\vcpkg.exe install sdl3 angle --triplet $env:TRIPLET
+          if ($LASTEXITCODE -ne 0) { Get-ChildItem C:\vcpkg\buildtrees\angle\*.log | ForEach-Object { "== $_"; Get-Content $_ -Tail 40 }; exit 1 }
+      - name: Keep SDL and ANGLE for the next build
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: C:\vcpkg\installed
+          key: libraries-x64-windows-release-1
+
+      - name: Install Swift
+        run: |
+          $installer = "$env:RUNNER_TEMP\swift.exe"
+          curl.exe -fsSL --retry 5 -o $installer "https://download.swift.org/swift-$env:SWIFT-release/windows10/swift-$env:SWIFT-RELEASE/swift-$env:SWIFT-RELEASE-windows10.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Cannot download Swift" }
+          $signature = Get-AuthenticodeSignature $installer
+          "Signed by $($signature.SignerCertificate.Subject)"
+          if ($signature.Status -ne "Valid") { throw "The Swift installer's signature is $($signature.Status)" }
+          $result = Start-Process $installer -ArgumentList "/quiet", "/norestart" -Wait -PassThru
+          if ($result.ExitCode -notin 0, 3010) { throw "The Swift installer failed with $($result.ExitCode)" }
+          # The installer changes the settings of later logins, so hand them to the next steps.
+          foreach ($place in "Machine", "User") {
+            [Environment]::GetEnvironmentVariable("Path", $place) -split ";" | Where-Object { $_ -match "Swift" } | Add-Content $env:GITHUB_PATH
+            $sdk = [Environment]::GetEnvironmentVariable("SDKROOT", $place)
+            if ($sdk) { "SDKROOT=$sdk" | Add-Content $env:GITHUB_ENV }
+          }
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: glyphs
+          path: build/windows
+
+      - name: Build CodeRain
+        run: |
+          swiftc --version
+          .\windows\build.ps1 -Vcpkg C:\vcpkg -Triplet $env:TRIPLET
+
+      - name: Pack it with the files it needs
+        run: |
+          $pack = "CodeRain-test"
+          New-Item -ItemType Directory $pack | Out-Null
+          Copy-Item build\windows\coderain.exe, build\windows\glyphs.pgm, build\windows\*.dll $pack
+          $core = $env:PATH -split ";" | Where-Object { $_ -and (Test-Path "$_\swiftCore.dll") } | Select-Object -First 1
+          if (-not $core) { throw "Cannot find Swift's own files" }
+          Copy-Item "$core\*.dll" $pack
+          $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" | Select-Object -Last 1
+          Copy-Item "$crt\*.dll" $pack
+          Get-ChildItem $pack | Format-Table Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CodeRain-test
+          path: CodeRain-test
+          if-no-files-found: error
+
+      - name: Draw pictures using only the packed files
+        timeout-minutes: 10
+        run: |
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          New-Item -ItemType Directory pictures | Out-Null
+          foreach ($scene in "street", "clock") {
+            New-Item -ItemType Directory "pictures\$scene" | Out-Null
+            .\CodeRain-test\coderain.exe --pictures "pictures\$scene" $scene
+            if ($LASTEXITCODE -ne 0) { throw "Drawing the $scene failed with $LASTEXITCODE" }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: error

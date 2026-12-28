@@ -94,7 +94,7 @@ private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Endi
     var displays: [SDL_DisplayID?] = [nil]
     if !inWindow {
         // Any change from here on starts again, even one while the windows open.
-        SDL_FlushEvents(SDL_EVENT_DISPLAY_ADDED.rawValue, SDL_EVENT_DISPLAY_MOVED.rawValue)
+        SDL_FlushEvents(Uint32(SDL_EVENT_DISPLAY_ADDED.rawValue), Uint32(SDL_EVENT_DISPLAY_MOVED.rawValue))
         var count: Int32 = 0
         guard let list = SDL_GetDisplays(&count), count > 0 else { throw Failure("There is no display") }
         displays = (0..<Int(count)).map { list[$0] }
@@ -110,7 +110,7 @@ private func flyOnce(inWindow: Bool, make: () throws -> Renderer) throws -> Endi
     while true {
         var event = SDL_Event()
         while SDL_PollEvent(&event) {
-            switch SDL_EventType(rawValue: event.type) {
+            switch SDL_EventType(rawValue: .init(event.type)) {   // signed on Windows only
             case SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED: return .stopped
             case SDL_EVENT_KEY_DOWN where !event.key.repeat: return .stopped
             case SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_FINGER_DOWN:
