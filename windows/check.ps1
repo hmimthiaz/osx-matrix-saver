@@ -17,12 +17,15 @@ function Wait-WithWindows($seconds) {   # keeps our own window answering
     while ((Get-Date) -lt $end) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
 }
 
-function Start-Saver($arguments) { Start-Process -FilePath $Program -ArgumentList $arguments -PassThru }
+# Directly, as opening a .scr file through the shell always shows it full screen.
+function Start-Saver($arguments) {
+    [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo $Program, $arguments -Property @{ UseShellExecute = $false }))
+}
 
 # The size of the little screen in the settings of Windows.
 $form = New-Object Windows.Forms.Form -Property @{ ClientSize = "152,112"; StartPosition = "CenterScreen"; TopMost = $true }
 $form.Show()
-$preview = Start-Saver "/p", "$($form.Handle)"
+$preview = Start-Saver "/p $($form.Handle)"
 Wait-WithWindows 8
 Save-Screen "preview"
 if ($preview.HasExited) { throw "The preview stopped by itself with $($preview.ExitCode)" }
