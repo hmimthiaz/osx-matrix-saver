@@ -3,13 +3,14 @@
 This is not ready for general use. The drawing code works on one Windows PC with Intel UHD 770 graphics, where it
 drew more than 500 frames a second at 1920 x 1080. No other graphics card has been tried yet.
 
-`coderain.scr` is the screensaver, with its own options window. Both are being tested. There is no installer yet.
+`coderain.scr` is the screensaver, with its own options window. Both are being tested. `installer.iss`
+makes an unsigned installer with Inno Setup.
 
 It compiles the shared files in `src/` and most of `linux/src/`. ANGLE translates OpenGL ES to Direct3D.
 
 GitHub builds it on every push to the `windows-test` branch, with `.github/workflows/windows-test.yml`. The finished
-build is called `CodeRain-test`, at the bottom of the run's page, and needs nothing else installed. The steps below
-are only for building it on your own PC.
+installer is called `CodeRain-installer`, at the bottom of the run's page. `CodeRain-test` has the same files without
+an installer. The steps below are only for building it on your own PC.
 
 ## Set up the PC, once
 
