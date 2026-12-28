@@ -71,7 +71,7 @@ private final class BuiltStructure {
     private func fill<T>(_ array: GLuint, _ buffer: GLuint, _ items: [T]) {
         glBindVertexArray(array)
         glBindBuffer(GLenum(GL_ARRAY_BUFFER), buffer)
-        items.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STATIC_DRAW)) }
+        items.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STATIC_DRAW)) }
     }
 }
 
@@ -271,7 +271,7 @@ final class Renderer {
         let lit = places.stretches(in: rainView)
         glBindVertexArray(stretches.array)
         glBindBuffer(GLenum(GL_ARRAY_BUFFER), stretches.buffer)
-        lit.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+        lit.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
         glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(lit.count))
 
         if let sight = sight {
@@ -281,7 +281,7 @@ final class Renderer {
             set(shot, in: debris)
             glBindVertexArray(struckColumns.array)
             glBindBuffer(GLenum(GL_ARRAY_BUFFER), struckColumns.buffer)
-            struck.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+            struck.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
             glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(struck.count * Shot.rowsPerColumn))
             use(bullet)
             set(shot, in: bullet)
@@ -300,7 +300,7 @@ final class Renderer {
             use(screen)
             glBindVertexArray(onScreen.array)
             glBindBuffer(GLenum(GL_ARRAY_BUFFER), onScreen.buffer)
-            shown.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), $0.count, $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
+            shown.withUnsafeBytes { glBufferData(GLenum(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, GLenum(GL_STREAM_DRAW)) }
             glDrawArraysInstanced(GLenum(GL_TRIANGLE_STRIP), 0, 4, GLsizei(shown.count))
         }
 
