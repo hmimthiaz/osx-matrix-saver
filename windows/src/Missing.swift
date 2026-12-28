@@ -1,7 +1,5 @@
-import CSystem
-
-// What the Windows version does not have yet. These stand in for linux/src/Idle.swift and Preview.swift.
-private let missing = Failure("This does not work on Windows yet")
+// What Windows does by itself, or the Windows version does not need. These stand in for linux/src/Idle.swift and Preview.swift.
+private let missing = Failure("This does not work on Windows")
 
 enum Idle {
     static let isOn = false, isSupported = false
@@ -11,7 +9,4 @@ enum Idle {
     static func announceRain() {}
 }
 
-func openOptions() throws {
-    try check(SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "CodeRain", "There are no options to change yet.", nil), "Cannot show a message")
-}
 func preview(on renderer: Renderer, width: Int, height: Int, scale: Int) throws { throw missing }

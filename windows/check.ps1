@@ -5,6 +5,13 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $Program = (Resolve-Path $Program).Path
 $Pictures = (Resolve-Path $Pictures).Path
 
+$folder = Join-Path ([IO.Path]::GetTempPath()) "coderain-check-$PID"
+New-Item -ItemType Directory $folder | Out-Null
+Add-Type -Namespace Check -Name Native -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+"@
+
 function Save-Screen($name) {
     $bounds = [Windows.Forms.SystemInformation]::VirtualScreen
     $picture = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
@@ -19,7 +26,9 @@ function Wait-WithWindows($seconds) {   # keeps our own window answering
 
 # Directly, as opening a .scr file through the shell always shows it full screen.
 function Start-Saver($arguments) {
-    [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo $Program, $arguments -Property @{ UseShellExecute = $false }))
+    $start = New-Object Diagnostics.ProcessStartInfo $Program, $arguments -Property @{ UseShellExecute = $false }
+    $start.Environment["APPDATA"] = $folder   # leaves the real settings alone
+    [Diagnostics.Process]::Start($start)
 }
 
 # The size of the little screen in the settings of Windows.
@@ -42,3 +51,22 @@ if ($saver.HasExited) { throw "The screensaver stopped by itself with $($saver.E
 Wait-WithWindows 3
 if (-not $saver.HasExited) { $saver.Kill(); throw "The screensaver stayed after a key was pressed" }
 "The screensaver starts, and stops with a key"
+
+$options = Start-Saver "/c"
+Wait-WithWindows 8
+Save-Screen "options"
+if ($options.HasExited) { throw "The options stopped by themselves with $($options.ExitCode)" }
+$options.Refresh()
+foreach ($id in 125, 132, 1) {   # Red, Often and OK, as numbered in Options.swift
+    $button = [Check.Native]::GetDlgItem($options.MainWindowHandle, $id)
+    if ($button -eq [IntPtr]::Zero) { throw "The options have no control $id" }
+    [Check.Native]::SendMessageW($button, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # a click
+    Wait-WithWindows 1
+    if ($id -eq 132) { Save-Screen "options-changed" }
+}
+Wait-WithWindows 2
+if (-not $options.HasExited) { $options.Kill(); throw "The options stayed after OK" }
+$saved = Get-Content "$folder\coderain\settings.json" -Raw | ConvertFrom-Json
+if ($saved.surprises -ne "often" -or $saved.hue -ne 0) { throw "The options were not saved: $saved" }
+"The options open, and save what was chosen"
+Remove-Item -Recurse $folder

@@ -16,18 +16,16 @@ func run() throws {
     var rest = Array(CommandLine.arguments.dropFirst())
     #if os(Windows)
     let call = WindowsCall(CommandLine.arguments)
-    switch call {
-    case .options?: return try openOptions()
-    case .show?, .preview?: rest = []
-    case nil: break
-    }
+    if call != nil { rest = [] }
     #endif
     let mode = rest.first?.hasPrefix("--") == true ? rest.removeFirst() : ""
     switch (mode, rest.count) {
     case ("--on", 0): return try Idle.turnOn()
     case ("--off", 0): return try Idle.turnOff()
     case ("--idle", 0): return try Idle.watch(wait: nil)
+    #if !os(Windows)
     case ("--options", 0): return try openOptions()
+    #endif
     case ("--version", 0): return print("CodeRain \(version)")
     case ("--settings", 0): return try FileHandle.standardOutput.write(Settings.describe())   // for the options window
     case ("--preview", 3): break
@@ -67,7 +65,11 @@ func run() throws {
         return try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
     }
     #if os(Windows)
-    if case .preview(let parent)? = call { return try fly(inside: parent) { try make(firstCorridor: .random(in: 5...15)) } }
+    switch call {
+    case .preview(let parent)?: return try fly(inside: parent) { try make(firstCorridor: .random(in: 5...15)) }
+    case .options?: return try OptionsWindow.show { try make(firstCorridor: .random(in: 5...15)) }
+    case .show?, nil: break
+    }
     #endif
     if mode.isEmpty { Idle.announceRain() }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }

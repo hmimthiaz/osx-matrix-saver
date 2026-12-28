@@ -1,15 +1,19 @@
 import Foundation
 
-// Where Linux keeps the settings, and how the options window and the preview get them.
+// Where the settings are kept, and how the options window and the preview get them.
 extension Settings {
     static let waitRange = 1.0...60.0
     static let usualWait = 2.0   // minutes; GNOME turns the screen off after 5, unless changed
 
     static var folder: URL {   // where every program keeps its settings
+        #if os(Windows)
+        return URL(fileURLWithPath: ProcessInfo.processInfo.environment["APPDATA"] ?? NSHomeDirectory())
+        #else
         func place(_ name: String) -> URL? {
             ProcessInfo.processInfo.environment[name].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
         }
         return place("XDG_CONFIG_HOME") ?? (place("HOME") ?? FileManager.default.homeDirectoryForCurrentUser).appendingPathComponent(".config")
+        #endif
     }
 
     static var saved: [String: Any] {
@@ -40,7 +44,7 @@ extension Settings {
         return min(max(number, range.lowerBound), range.upperBound)
     }
 
-    private var values: [String: Any] {
+    var values: [String: Any] {
         ["cellWidth": cellWidth, "flySpeed": flySpeed, "rainSpeed": rainSpeed, "hue": hue, "saturation": saturation,
          "surprises": surprises.rawValue, "greetsByName": greetsByName]
     }

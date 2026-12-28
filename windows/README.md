@@ -3,7 +3,7 @@
 This is not ready for general use. The drawing code works on one Windows PC with Intel UHD 770 graphics, where it
 drew more than 500 frames a second at 1920 x 1080. No other graphics card has been tried yet.
 
-`coderain.scr` is the screensaver, and is being tested. There is no options window or installer yet.
+`coderain.scr` is the screensaver, with its own options window. Both are being tested. There is no installer yet.
 
 It compiles the shared files in `src/` and most of `linux/src/`. ANGLE translates OpenGL ES to Direct3D.
 
@@ -58,5 +58,5 @@ mkdir pictures
 - Try a corridor, the street, the clock, a message, an explosion and a bullet.
 - Write down the Windows version, the graphics card and the speeds.
 
-`windows\check.ps1` starts the screensaver with `/p` and `/s`, as Windows does, and GitHub runs it after every build.
+`windows\check.ps1` starts the screensaver with `/p`, `/s` and `/c`, as Windows does, and GitHub runs it after every build.
 To try it yourself, right-click `coderain.scr` and choose Install.
