@@ -10,15 +10,15 @@ Open an [issue](https://github.com/hmimthiaz/osx-matrix-saver/issues) and tell m
 - On Linux: your desktop (such as GNOME or KDE), and Wayland or X11 if you know
 - Your graphics card, and how many displays you have
 - What you did, what happened and what you expected
-- The version, from `coderain --version` on Linux
+- The version, from `coderain --version` on Linux, or at the bottom of the options on Windows
 
 "It works" is a useful report too.
 
 ## Before you change any code
 
-- **The Linux version copies the Mac version.** The colours, characters, movement and timing should match it. If
+- **The Linux and Windows versions copy the Mac version.** The colours, characters, movement and timing should match it. If
   something can't match, or you have a new idea, open an issue first.
-- **Some files are shared.** A change to them changes both versions, so check both, or say which one you
+- **Some files are shared.** A change to them changes every version, so check them all, or say which ones you
   couldn't check.
 - **Keep each pull request to one thing,** and say what you tested it on.
 
@@ -61,6 +61,11 @@ The scenes include `clock`, `message`, `box`, `ball`, `duel`, `explosions`, `bul
 wrong name lists them all. `coderain --pictures <folder> <scene>` saves pictures instead, and
 `coderain --speed <scene>` measures the speed.
 
+## Build the Windows version
+
+GitHub builds it, tests it and makes the installer, so you don't need a Windows PC to change it.
+[windows/README.md](windows/README.md) explains how, and how to build it on your own PC.
+
 ## Build the Mac version
 
 See [Build from source](README.md#build-from-source).
@@ -88,6 +93,11 @@ See [Build from source](README.md#build-from-source).
 | `linux/make-glyphs.py` | Draws the characters from the free Noto fonts |
 | `linux/build.sh`, `linux/package.sh` | Compile CodeRain, and make the `.deb` |
 | `linux/Dockerfile` | The system CodeRain is built in |
+| `windows/` | CodeRain for Windows. It uses the same shared files, and most of `linux/src/` |
+| `windows/src/` | What only Windows needs: starting as a screensaver, the little preview and the options window |
+| `windows/build.ps1`, `windows/installer.iss` | Compile CodeRain, and make the installer |
+| `windows/check.ps1`, `windows/check-installer.ps1` | Start CodeRain as Windows does, and test the installer |
+| `.github/workflows/windows-test.yml` | Runs all of that on GitHub |
 
 ## Technical details
 
@@ -108,7 +118,7 @@ On the Mac:
   twice a second until they are seen again.
 
 On Linux, OpenGL ES does the drawing instead of Metal. The characters come from the free Noto fonts, so
-they look slightly different.
+they look slightly different. Windows uses the same drawing code, and ANGLE translates it to Direct3D.
 
 ## Mac releases
 

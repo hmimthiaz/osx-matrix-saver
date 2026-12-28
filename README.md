@@ -1,8 +1,8 @@
 # Matrix Saver
 
-A 3D falling green code screensaver for the Mac, and now for Linux too.
+A 3D falling green code screensaver for the Mac, and now for Linux and Windows too.
 
-**Install it:** [Mac](#mac) · [Linux and Raspberry Pi](#linux)
+**Install it:** [Mac](#mac) · [Linux and Raspberry Pi](#linux) · [Windows](#windows)
 
 ![Matrix Saver flying through the rain](preview.gif)
 
@@ -12,6 +12,8 @@ for a Linux version.
 So I built one, called **CodeRain**, with help from Claude, Anthropic's AI assistant. My Linux
 experience is mostly on servers, in the terminal. I don't use the desktop much, and I don't have the right machines
 to test it properly. If you do, [I'd love your help](#help-wanted).
+
+Then people asked for Windows. So now there is a Windows version too.
 
 Now and then, something else turns up in the rain:
 
@@ -177,10 +179,39 @@ also been checked on clean copies of Ubuntu 22.04 and Debian 13.
 
 [Some things are still untested](#help-wanted). To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#build-the-linux-version).
 
+## Windows
+
+The Windows version is also called **CodeRain**. It has the same rain, surprises and options as the Mac version, and
+works as a normal Windows screensaver. It is a test version, so please
+[report any problems](https://github.com/hmimthiaz/osx-matrix-saver/issues).
+
+It is made for 64-bit Windows 10 and 11.
+
+1. Download [CodeRain-0.9.0-Setup.exe](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/windows-0.9.0/CodeRain-0.9.0-Setup.exe)
+   and open it. It installs for you only, so it does not need an administrator.
+2. The installer is not signed, so Windows may warn you about an unknown app. If you trust it, choose **More info**,
+   then **Run anyway**.
+3. Leave **Use CodeRain as my screensaver** ticked. At the end, it can open the screensaver settings of Windows, where
+   you choose how long to wait and whether to sign in again afterwards.
+
+To open those settings later, choose **CodeRain** in the Start menu. To update, download the newer file and install it
+the same way.
+
+### Uninstall on Windows
+
+In the Settings app, go to **Apps**, then **Installed apps**, and uninstall **CodeRain**. It asks whether to remove
+your options too. If CodeRain was still your screensaver, you then have none, until you choose another.
+
+### What has been tested on Windows
+
+It has been tried on one PC so far: Windows 11 Pro 25H2, with an Intel Core i7-12700, its built-in UHD 770 graphics and
+one display. Windows 10, ARM computers, and NVIDIA and AMD graphics [are still untested](#help-wanted).
+
 ## Settings
 
 - **Mac:** in System Settings, go to Screen Saver, choose **Matrix Saver** and click **Options**.
 - **Linux:** open **CodeRain Options** from the apps menu.
+- **Windows:** open **CodeRain** from the Start menu and click **Settings**.
 
 A live preview shows each change.
 
@@ -193,7 +224,7 @@ A live preview shows each change.
 | Rain speed | How fast the characters fall |
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 | Surprises | How often the extras appear: explosions, typed messages, the time and the rare bullet. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
-| Greet me by name | Lets some typed messages use your first name. On the Mac, this can happen while the screen is locked. Off by default |
+| Greet me by name | Lets some typed messages use your first name. On the Mac and Windows, this can happen while you are away and the screen is locked. Off by default |
 | Start by itself | Linux only: how long to wait before the rain starts. See [Start by itself](#start-by-itself) |
 
 ## Help wanted
@@ -203,7 +234,8 @@ You don't need to write any code. I can't test these myself, so if you have one 
 
 - **Two or more displays:** does the rain fill them all, and does the bullet fly from one to the next?
 - **KDE, or any desktop other than GNOME:** does it fill the screen, and close when you move the mouse?
-- **A PC with a separate graphics card:** does it run smoothly?
+- **A PC with a separate graphics card,** on Linux or Windows: does it look right, and run smoothly?
+- **Windows 10, or Windows on an ARM computer:** does it install, and start by itself?
 
 If you do write code, the biggest gap is starting by itself on desktops other than GNOME.
 [CONTRIBUTING.md](CONTRIBUTING.md) explains what to put in a report and how to build it.
