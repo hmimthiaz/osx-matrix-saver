@@ -13,8 +13,9 @@ $gles = Get-ChildItem "$libraries\lib" -Filter "*GLESv2.lib" | Select-Object -Fi
 if (-not $gles) { throw "ANGLE is not in $libraries" }
 if (-not (Test-Path "$out\glyphs.pgm")) { throw "Copy glyphs.pgm into $out first" }
 
+# Swift's own linker, as Git also has a program called link, which can be found before Microsoft's.
 function Invoke-Swift {
-    & swiftc @args
+    & swiftc -use-ld=lld @args
     if ($LASTEXITCODE -ne 0) { throw "swiftc failed" }
 }
 
