@@ -31,6 +31,9 @@ function Start-Saver($arguments) {
     [Diagnostics.Process]::Start($start)
 }
 
+if ((Get-Item $Program).VersionInfo.FileDescription -ne "CodeRain") { throw "The program does not say its name" }
+[Drawing.Icon]::ExtractAssociatedIcon($Program).ToBitmap().Save("$Pictures\icon.png")
+
 # The size of the little screen in the settings of Windows.
 $form = New-Object Windows.Forms.Form -Property @{ ClientSize = "152,112"; StartPosition = "CenterScreen"; TopMost = $true }
 $form.Show()

@@ -73,6 +73,7 @@ final class OptionsWindow {
             kind.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
             kind.lpfnWndProc = { OptionsWindow.receive($0, $1, $2, $3) }
             kind.hInstance = instance
+            kind.hIcon = LoadIconW(instance, UnsafePointer<WCHAR>(bitPattern: 1))   // from build.ps1
             kind.hCursor = LoadCursorW(nil, UnsafePointer<WCHAR>(bitPattern: 32512))   // the arrow
             kind.hbrBackground = GetSysColorBrush(Int32(COLOR_3DFACE))
             kind.lpszClassName = name.baseAddress

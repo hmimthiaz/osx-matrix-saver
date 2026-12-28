@@ -26,7 +26,35 @@ $shared = "Flight", "Shot", "Structures", "Glyph", "Shows", "Settings" | ForEach
 $linux = "ClockDigits", "main", "Rain", "Renderer", "Screen", "SettingsFile", "Shaders" | ForEach-Object { "linux\src\$_.swift" }
 Invoke-Swift -swift-version 5 -O -wmo -c -module-name CodeRain -I windows\CSystem -Xcc "-I$libraries\include" -I $out `
     @shared @linux windows\src\Missing.swift windows\src\Options.swift windows\src\ScreenSaver.swift -o "$out\coderain.obj"
-$link = "$out\coderain.obj", "-L", $out, "-L", "$libraries\lib", "-lsimd", "-l$($gles.BaseName)", "-lSDL3", "-luser32", "-lgdi32", "-lcomctl32", "-lshell32",
+
+# The icon, and the name and version that Windows shows. String 1 is a screensaver's name in the settings of Windows.
+$version = [regex]::Match((Get-Content linux\src\main.swift -Raw), 'let version = "([\d.]+)"').Groups[1].Value
+if (-not $version) { throw "Cannot find the version in linux\src\main.swift" }
+@"
+1 ICON "windows\\coderain.ico"
+STRINGTABLE { 1 "CodeRain" }
+1 VERSIONINFO
+FILEVERSION $($version -replace '\.', ',')
+PRODUCTVERSION $($version -replace '\.', ',')
+{
+  BLOCK "StringFileInfo" {
+    BLOCK "040904b0" {
+      VALUE "CompanyName", "Imthiaz Rafiq"
+      VALUE "FileDescription", "CodeRain"
+      VALUE "FileVersion", "$version"
+      VALUE "ProductName", "CodeRain"
+      VALUE "ProductVersion", "$version"
+    }
+  }
+  BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
+}
+"@ | Set-Content -Encoding ascii "$out\coderain.rc"
+$rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Select-Object -Last 1
+if (-not $rc) { throw "Cannot find rc.exe, which is part of the Windows SDK" }
+& $rc /nologo /i . /fo "$out\coderain.res" "$out\coderain.rc"
+if ($LASTEXITCODE -ne 0) { throw "rc failed" }
+
+$link = "$out\coderain.obj", "-Xlinker", "$out\coderain.res", "-L", $out, "-L", "$libraries\lib", "-lsimd", "-l$($gles.BaseName)", "-lSDL3", "-luser32", "-lgdi32", "-lcomctl32", "-lshell32",
     "-Xlinker", "/MANIFEST:EMBED", "-Xlinker",   # without this, the options would look like Windows 95
     "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
 Invoke-Swift @link -o "$out\coderain.exe"

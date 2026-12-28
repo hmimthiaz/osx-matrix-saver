@@ -82,12 +82,16 @@ jobs:
         run: |
           $pack = "CodeRain-test"
           New-Item -ItemType Directory $pack | Out-Null
-          Copy-Item build\windows\coderain.exe, build\windows\coderain.scr, build\windows\glyphs.pgm, build\windows\*.dll $pack
+          Copy-Item build\windows\coderain.exe, build\windows\coderain.scr, build\windows\glyphs.pgm $pack
+          "SDL3", "libEGL", "libGLESv2", "libz" | ForEach-Object { Copy-Item "build\windows\$_.dll" $pack }
           $core = $env:PATH -split ";" | Where-Object { $_ -and (Test-Path "$_\swiftCore.dll") } | Select-Object -First 1
           if (-not $core) { throw "Cannot find Swift's own files" }
-          Copy-Item "$core\*.dll" $pack
+          # Only what the program loads. The checks below would fail if one was missing.
+          "swiftCore", "swiftCRT", "swiftDispatch", "swiftObservation", "swiftSynchronization", "swiftWinSDK", "swift_Concurrency",
+            "swift_RegexParser", "swift_StringProcessing", "Foundation", "FoundationEssentials", "FoundationInternationalization",
+            "_FoundationICU", "dispatch", "BlocksRuntime" | ForEach-Object { Copy-Item "$core\$_.dll" $pack }
           $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" | Select-Object -Last 1
-          Copy-Item "$crt\*.dll" $pack
+          "msvcp140", "vcruntime140", "vcruntime140_1" | ForEach-Object { Copy-Item "$crt\$_.dll" $pack }
           Get-ChildItem $pack | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
@@ -107,7 +111,9 @@ jobs:
           }
       - name: Start the screensaver as Windows does
         timeout-minutes: 5
-        run: .\windows\check.ps1 -Program CodeRain-test\coderain.scr -Pictures pictures
+        run: |
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          .\windows\check.ps1 -Program CodeRain-test\coderain.scr -Pictures pictures
       - uses: actions/upload-artifact@v7
         if: always()
         with:
