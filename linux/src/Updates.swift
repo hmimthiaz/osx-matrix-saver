@@ -58,8 +58,9 @@ enum Updates {
     // Python is already needed for the options. A network library would add more to install.
     private static func download() -> Data {
         let python = Process(), output = Pipe()
-        python.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        python.arguments = ["python3", "-c", """
+        python.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        // -I, or Python would also run files named like its own from the current folder.
+        python.arguments = ["-I", "-c", """
             import sys, urllib.request
             sys.stdout.buffer.write(urllib.request.urlopen(sys.argv[1], timeout=10).read(10_000))
             """, list]
