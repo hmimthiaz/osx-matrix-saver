@@ -278,6 +278,7 @@ final class MatrixSaverView: ScreenSaverView {
     // screensaver timer takes over on older systems, or if the display link goes quiet.
     override func startAnimation() {
         super.startAnimation()
+        if settings.announcesUpdates, !isSmall { Updates.check() }
         if #available(macOS 14.0, *), displayLink == nil {
             let link = displayLink(target: self, selector: #selector(displayRefreshed))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
@@ -527,9 +528,16 @@ final class MatrixSaverView: ScreenSaverView {
             rest(for: 2...5)
         }
         guard let wait = settings.surprises.showWait, now >= nextShow, !isShotDue, !isQuiet, show == nil, surprises.isEmpty, bulletTime == nil, sight == nil, structure == nil else { return }
-        let act: Show = Bool.random() ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
+        let act: Show = Bool.random() ? nextMessage() : ClockFace()
         show = (now, act)
         nextShow = now + act.length + Double.random(in: wait)
+    }
+
+    private func nextMessage() -> Message {
+        if settings.announcesUpdates, !isSmall, !isSettingsPreview, let version = Updates.takeAnnouncement() {
+            return Message(["A new version is out, Neo...", "Matrix Saver \(version)"])
+        }
+        return .random(greetsByName: settings.greetsByName)
     }
 
     private func updateSurprises(time: Double, now: Double, reach: SIMD2<Double>) {

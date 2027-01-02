@@ -3,6 +3,7 @@ import SwiftUI
 // The panel behind the Options button in System Settings.
 struct SettingsPanel: View {
     @State var settings: Settings
+    @State private var newVersion = Updates.available
     let onSave: (Settings) -> Void
     let onCancel: () -> Void
 
@@ -56,6 +57,11 @@ struct SettingsPanel: View {
                     .disabled(settings.surprises == .off)
                     .help("Some typed messages use your first name, even while the screen is locked")
             }
+            HStack(spacing: 10) {
+                label("")
+                Toggle("Tell me about new versions", isOn: $settings.announcesUpdates)
+                    .help("Checks GitHub at most once a day. Nothing is downloaded or installed")
+            }
 
             HStack {
                 Button("Restore Defaults") { settings = Settings() }
@@ -66,16 +72,29 @@ struct SettingsPanel: View {
             .padding(.top, 6)
 
             Divider()
+            if settings.announcesUpdates, let version = newVersion { updateNote(version) }
             credits
         }
         .padding(20)
         .frame(width: 480)
+        .onAppear {
+            if settings.announcesUpdates { Updates.check { newVersion = Updates.available } }
+        }
+    }
+
+    private func updateNote(_ version: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color.green).frame(width: 7, height: 7)
+            Text("Version \(version) is available")
+            Spacer()
+            Link("How to update", destination: Updates.instructions)
+        }
+        .font(.callout)
     }
 
     private var credits: some View {
-        let version = Bundle(for: MatrixSaverView.self).infoDictionary?["CFBundleShortVersionString"] as? String
-        return HStack(spacing: 0) {
-            Text("Matrix Saver \(version ?? "") by ").foregroundColor(.secondary)
+        HStack(spacing: 0) {
+            Text("Matrix Saver \(Updates.installed) by ").foregroundColor(.secondary)
             Link("Imthiaz Rafiq", destination: URL(string: "https://www.imthi.com/")!)
             Spacer()
             Link("View on GitHub", destination: URL(string: "https://github.com/hmimthiaz/osx-matrix-saver")!)

@@ -43,10 +43,21 @@ curl -fsSL https://raw.githubusercontent.com/hmimthiaz/osx-matrix-saver/main/ins
 [The script](install.sh) downloads the latest release, checks it against a known checksum and installs it
 for the current user. Then choose
 **Matrix Saver** in System Settings, under Screen Saver. If it isn't listed, or still shows an older
-version, quit and reopen System Settings. To update later, run the same line again.
+version, quit and reopen System Settings.
 
 The release is not notarised by Apple. macOS blocks such files when a browser downloads them, but not
 when `curl` does, so only run this if you trust it. Otherwise, build it from source.
+
+### Update
+
+Run the install line again:
+
+```
+curl -fsSL https://raw.githubusercontent.com/hmimthiaz/osx-matrix-saver/main/install.sh | bash
+```
+
+If System Settings still shows the older version, quit and reopen it. If you built it from source, run `git pull`
+and then `./build.sh install` instead.
 
 ### Download by hand
 
@@ -83,8 +94,6 @@ If you would rather not bypass that check, build it from source instead.
 
 3. Open System Settings, go to Screen Saver and choose **Matrix Saver**. If it isn't listed, or
    still shows an older version, quit and reopen System Settings.
-
-To update later, run `git pull` and then `./build.sh install` again.
 
 To compile without installing:
 
@@ -146,8 +155,12 @@ ES 3.0, which a Raspberry Pi 3 or older does not have.
 
 3. Open **CodeRain** from the apps menu. Press a key or move the mouse to close it.
 
-To change the [settings](#settings), open **CodeRain Options** from the apps menu. To update later, download
-the newer file and install it the same way. If it starts by itself, log out and in again afterwards.
+To change the [settings](#settings), open **CodeRain Options** from the apps menu.
+
+### Update on Linux
+
+Download the newer file from the table above and install it the same way. If it starts by itself, log out and in again
+afterwards.
 
 ### Start by itself
 
@@ -194,8 +207,11 @@ It is made for 64-bit Windows 10 and 11.
 3. Leave **Use CodeRain as my screensaver** ticked. At the end, it can open the screensaver settings of Windows, where
    you choose how long to wait and whether to sign in again afterwards.
 
-To open those settings later, choose **CodeRain** in the Start menu. To update, download the newer file and install it
-the same way.
+To open those settings later, choose **CodeRain** in the Start menu.
+
+### Update on Windows
+
+Download the newer file from the link above and install it the same way.
 
 ### Uninstall on Windows
 
@@ -225,6 +241,7 @@ A live preview shows each change.
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 | Surprises | How often the extras appear: explosions, typed messages, the time and the rare bullet. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
 | Greet me by name | Lets some typed messages use your first name. On the Mac and Windows, this can happen while you are away and the screen is locked. Off by default |
+| Tell me about new versions | Mac only: checks for a newer version at most once a day, and tells you in Options and in a typed message. To do that it reads [a small file](versions.json) on GitHub, which then sees your IP address, as any website does. Nothing is downloaded or installed. On by default |
 | Start by itself | Linux only: how long to wait before the rain starts. See [Start by itself](#start-by-itself) |
 
 ## Help wanted

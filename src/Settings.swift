@@ -56,6 +56,7 @@ struct Settings: Equatable {
     var saturation = 0.9
     var surprises = Surprises.sometimes
     var greetsByName = false   // the message can appear on a locked screen, so people opt in
+    var announcesUpdates = true   // only the Mac version checks for updates so far
 }
 
 #if canImport(AppKit)
@@ -83,7 +84,8 @@ extension Settings {
             hue: value("hue", unitRange, standard.hue),
             saturation: value("saturation", unitRange, standard.saturation),
             surprises: store?.string(forKey: "surprises").flatMap(Surprises.init) ?? standard.surprises,
-            greetsByName: store?.object(forKey: "greetsByName") as? Bool ?? standard.greetsByName)
+            greetsByName: store?.object(forKey: "greetsByName") as? Bool ?? standard.greetsByName,
+            announcesUpdates: store?.object(forKey: "announcesUpdates") as? Bool ?? standard.announcesUpdates)
     }
 
     func save(to store: UserDefaults?) {
@@ -94,6 +96,7 @@ extension Settings {
         store?.set(saturation, forKey: "saturation")
         store?.set(surprises.rawValue, forKey: "surprises")
         store?.set(greetsByName, forKey: "greetsByName")
+        store?.set(announcesUpdates, forKey: "announcesUpdates")
         store?.synchronize()
     }
 }

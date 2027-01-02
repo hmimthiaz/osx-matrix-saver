@@ -29,8 +29,9 @@ enum Glyphs {
     static let rain = Array("アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789:.=*+-<>|")
     static let text = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,'!?-█")
 
+    // Digits are only among the rain's characters.
     static func index(of character: Character) -> UInt32? {
-        text.firstIndex(of: character).map { UInt32(rain.count + $0) }
+        (text.firstIndex(of: character).map { rain.count + $0 } ?? rain.firstIndex(of: character)).map { UInt32($0) }
     }
 }
 
