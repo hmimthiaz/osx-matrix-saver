@@ -1,7 +1,7 @@
 import CSystem
 import Foundation
 
-let version = "0.9.0"
+let version = "0.10.0"
 
 // Usage: coderain [scene]                       covers every display until a key is pressed or the mouse moves
 //        coderain --window [scene]              flies in a window instead
