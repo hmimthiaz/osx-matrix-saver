@@ -126,8 +126,8 @@ If macOS says a downloaded copy can't be opened or checked, follow step 2 under
 ## Linux
 
 The Linux version is called **CodeRain**. It has the same rain and surprises as the Mac version, and is
-made to fill every display. It is a test version, so please
-[report any problems](https://github.com/hmimthiaz/osx-matrix-saver/issues).
+made to fill every display. If something goes wrong,
+please [tell me](https://github.com/hmimthiaz/osx-matrix-saver/issues).
 
 It needs Ubuntu 22.04, Debian 12 or 64-bit Raspberry Pi OS 12, or anything later than those. It also needs OpenGL
 ES 3.0, which a Raspberry Pi 3 or older does not have.
@@ -136,19 +136,19 @@ ES 3.0, which a Raspberry Pi 3 or older does not have.
 
    | Computer | File |
    | --- | --- |
-   | PC (Intel or AMD) | [coderain_0.9.0_amd64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.9.0/coderain_0.9.0_amd64.deb) |
-   | Raspberry Pi or other ARM computer | [coderain_0.9.0_arm64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.9.0/coderain_0.9.0_arm64.deb) |
+   | PC (Intel or AMD) | [coderain_0.10.0_amd64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.10.0/coderain_0.10.0_amd64.deb) |
+   | Raspberry Pi or other ARM computer | [coderain_0.10.0_arm64.deb](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/linux-0.10.0/coderain_0.10.0_arm64.deb) |
 
 2. Install it from a terminal (change the path if you saved it elsewhere). For a PC:
 
    ```
-   sudo apt install ~/Downloads/coderain_0.9.0_amd64.deb
+   sudo apt install ~/Downloads/coderain_0.10.0_amd64.deb
    ```
 
    For a Raspberry Pi or other ARM computer:
 
    ```
-   sudo apt install ~/Downloads/coderain_0.9.0_arm64.deb
+   sudo apt install ~/Downloads/coderain_0.10.0_arm64.deb
    ```
 
    A note at the end about "Permission denied" and `_apt` is harmless.
@@ -195,12 +195,12 @@ also been checked on clean copies of Ubuntu 22.04 and Debian 13.
 ## Windows
 
 The Windows version is also called **CodeRain**. It has the same rain, surprises and options as the Mac version, and
-works as a normal Windows screensaver. It is a test version, so please
-[report any problems](https://github.com/hmimthiaz/osx-matrix-saver/issues).
+works as a normal Windows screensaver. If something goes wrong,
+please [tell me](https://github.com/hmimthiaz/osx-matrix-saver/issues).
 
 It is made for 64-bit Windows 10 and 11.
 
-1. Download [CodeRain-0.9.0-Setup.exe](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/windows-0.9.0/CodeRain-0.9.0-Setup.exe)
+1. Download [CodeRain-0.10.0-Setup.exe](https://github.com/hmimthiaz/osx-matrix-saver/releases/download/windows-0.10.0/CodeRain-0.10.0-Setup.exe)
    and open it. It installs for you only, so it does not need an administrator.
 2. The installer is not signed, so Windows may warn you about an unknown app. If you trust it, choose **More info**,
    then **Run anyway**.

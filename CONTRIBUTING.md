@@ -126,6 +126,9 @@ they look slightly different. Windows uses the same drawing code, and ANGLE tran
 
 For the Mac, to make a zip for a release, run `./build.sh package`. After publishing that zip, copy the version and checksum it prints into `install.sh`, or the one-line install stays on the old version.
 
+For Linux and Windows, the version is in `linux/src/main.swift`. `./linux/package.sh` makes the `.deb` files, and GitHub
+makes the Windows installer. After publishing them, change the version in the download links and commands in the README.
+
 Last, for every system, change its number in `versions.json`, which tells people about the release. Write all three
 numbers, as in `2.2.0`, or the check ignores it. Released copies read that file on `main` and link to the **Mac**,
 **Linux** and **Windows** headings in the README, so don't move or rename any of them.

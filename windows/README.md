@@ -1,9 +1,9 @@
-# The Windows version, in progress
+# The Windows version
 
-This is not ready for general use. The drawing code works on one Windows PC with Intel UHD 770 graphics, where it
+It has been tried on one Windows PC with Intel UHD 770 graphics, where it
 drew more than 500 frames a second at 1920 x 1080. No other graphics card has been tried yet.
 
-`coderain.scr` is the screensaver, with its own options window. Both are being tested. `installer.iss`
+`coderain.scr` is the screensaver, with its own options window. `installer.iss`
 makes an unsigned installer with Inno Setup.
 
 It compiles the shared files in `src/` and most of `linux/src/`. ANGLE translates OpenGL ES to Direct3D.
