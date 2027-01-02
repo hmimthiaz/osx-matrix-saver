@@ -2,7 +2,9 @@
 name: Windows test
 on:
   push:
-    branches: [windows-test]
+    branches: [main]
+    paths-ignore: ["**.md", "**.png", versions.json, install.sh]   # not part of the program
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

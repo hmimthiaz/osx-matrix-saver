@@ -8,7 +8,7 @@ makes an unsigned installer with Inno Setup.
 
 It compiles the shared files in `src/` and most of `linux/src/`. ANGLE translates OpenGL ES to Direct3D.
 
-GitHub builds it on every push to the `windows-test` branch, with `.github/workflows/windows-test.yml`. The finished
+GitHub builds it on every push to `main` that changes the program, with `.github/workflows/windows-test.yml`. The finished
 installer is called `CodeRain-installer`, at the bottom of the run's page. `CodeRain-test` has the same files without
 an installer. The steps below are only for building it on your own PC.
 
@@ -34,11 +34,11 @@ an installer. The steps below are only for building it on your own PC.
 
 ## Build
 
-Get this branch, then copy `glyphs.pgm`, the picture of all the characters, into `build\windows`. The Linux build
+Get the code, then copy `glyphs.pgm`, the picture of all the characters, into `build\windows`. The Linux build
 makes it, in `build/linux`.
 
 ```
-git clone -b windows-test https://github.com/hmimthiaz/osx-matrix-saver.git
+git clone https://github.com/hmimthiaz/osx-matrix-saver.git
 cd osx-matrix-saver
 mkdir build\windows
 powershell -ExecutionPolicy Bypass -File windows\build.ps1
