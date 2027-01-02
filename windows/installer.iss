@@ -80,6 +80,7 @@ begin
   if (Step = usPostUninstall) and FileExists(Options + '\settings.json') then
     if SuppressibleMsgBox('Remove your CodeRain options too?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then begin
       DeleteFile(Options + '\settings.json');
+      DeleteFile(Options + '\updates.json');
       RemoveDir(Options);
     end;
 end;

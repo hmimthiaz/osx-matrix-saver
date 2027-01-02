@@ -26,6 +26,9 @@ func run() throws {
     #if !os(Windows)
     case ("--options", 0): return try openOptions()
     #endif
+    case ("--updates", 0):   // for the options window on Linux
+        Updates.check()
+        return print(Updates.available ?? "")
     case ("--version", 0): return print("CodeRain \(version)")
     case ("--settings", 0): return try FileHandle.standardOutput.write(Settings.describe())   // for the options window
     case ("--preview", 3): break
@@ -62,7 +65,9 @@ func run() throws {
     let glyphs = URL(fileURLWithPath: String(cString: SDL_GetBasePath())).appendingPathComponent("glyphs.pgm")
     func make(firstCorridor: Double) throws -> Renderer {
         let isTest = folder != nil || mode == "--speed"   // the same for everyone, whatever their options
-        return try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
+        let renderer = try Renderer(settings: isTest ? Settings() : Settings(Settings.saved), glyphs: glyphs, firstCorridor: firstCorridor, only: only)
+        if !isHidden, only == nil { renderer.takeAnnouncement = Updates.takeAnnouncement }
+        return renderer
     }
     #if os(Windows)
     switch call {
@@ -71,6 +76,7 @@ func run() throws {
     case .show?, nil: break
     }
     #endif
+    if !isHidden, only == nil, Settings(Settings.saved).announcesUpdates { Thread.detachNewThread { Updates.check() } }
     if mode.isEmpty { Idle.announceRain() }
     guard isHidden else { return try fly(inWindow: mode == "--window") { try make(firstCorridor: .random(in: 5...15)) } }
 

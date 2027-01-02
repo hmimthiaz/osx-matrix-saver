@@ -118,6 +118,7 @@ final class Renderer {
         }
     }
     var isSmall = false                       // the preview in the options
+    var takeAnnouncement: () -> String? = { nil }   // a new version to tell people about
     private static let slowestForStructures = 0.3
     private let rain, walls, floor, hiding, screen, surprise, debris, bullet: Program
     private let onScreen: (array: GLuint, buffer: GLuint)    // the clock or a message, filled again for each frame
@@ -329,9 +330,16 @@ final class Renderer {
         case nil: break
         }
         guard let wait = settings.surprises.showWait, isDue, !isShotDue, !isQuiet, show == nil, surprises.isEmpty, bulletTime == nil, sight == nil, built == nil else { return }
-        let act: Show = isMessage ? Message.random(greetsByName: settings.greetsByName) : ClockFace()
+        let act: Show = isMessage ? nextMessage() : ClockFace()
         show = (now, act)
         nextShow = now + act.length + .random(in: wait)
+    }
+
+    private func nextMessage() -> Message {
+        if settings.announcesUpdates, !isSmall, let version = takeAnnouncement() {
+            return Message(["A new version is out, Neo...", "CodeRain \(version)"])
+        }
+        return .random(greetsByName: settings.greetsByName)
     }
 
     private var isQuiet: Bool { now < quietUntil }

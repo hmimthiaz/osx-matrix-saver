@@ -241,7 +241,7 @@ A live preview shows each change.
 | Colour | Eight ready-made colours, or your own using **Hue** and **Colour strength** |
 | Surprises | How often the extras appear: explosions, typed messages, the time and the rare bullet. **Off**, **Sometimes** or **Often**. **Off** also turns off the corridors and streets |
 | Greet me by name | Lets some typed messages use your first name. On the Mac and Windows, this can happen while you are away and the screen is locked. Off by default |
-| Tell me about new versions | Mac only: checks for a newer version at most once a day, and tells you in Options and in a typed message. To do that it reads [a small file](versions.json) on GitHub, which then sees your IP address, as any website does. Nothing is downloaded or installed. On by default |
+| Tell me about new versions | Checks for a newer version at most once a day, and tells you in Options and in a typed message. To do that it reads [a small file](versions.json) on GitHub, which then sees your IP address, as any website does. Nothing is downloaded or installed. On by default |
 | Start by itself | Linux only: how long to wait before the rain starts. See [Start by itself](#start-by-itself) |
 
 ## Help wanted

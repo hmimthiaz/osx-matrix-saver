@@ -23,7 +23,7 @@ Invoke-Swift -swift-version 5 -O -wmo -parse-as-library -module-name simd `
     -emit-module -emit-module-path "$out\simd.swiftmodule" -emit-library -static linux\simd\simd.swift -o "$out\simd.lib"
 
 $shared = "Flight", "Shot", "Structures", "Glyph", "Shows", "Settings" | ForEach-Object { "src\$_.swift" }
-$linux = "ClockDigits", "main", "Rain", "Renderer", "Screen", "SettingsFile", "Shaders" | ForEach-Object { "linux\src\$_.swift" }
+$linux = "ClockDigits", "main", "Rain", "Renderer", "Screen", "SettingsFile", "Shaders", "Updates" | ForEach-Object { "linux\src\$_.swift" }
 Invoke-Swift -swift-version 5 -O -wmo -c -module-name CodeRain -I windows\CSystem -Xcc "-I$libraries\include" -I $out `
     @shared @linux windows\src\Missing.swift windows\src\Options.swift windows\src\ScreenSaver.swift -o "$out\coderain.obj"
 

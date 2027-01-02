@@ -20,11 +20,13 @@ PROGRAM = str(Path(__file__).resolve().parent / "coderain")
 SETTINGS = Path(GLib.get_user_config_dir()) / "coderain/settings.json"
 COLOURS = [("Green", None, None), ("Cyan", 0.50, 0.9), ("Blue", 0.60, 0.8), ("Purple", 0.77, 0.7),
            ("Pink", 0.90, 0.7), ("Red", 0.0, 0.9), ("Amber", 0.09, 0.9), ("White", 0.38, 0.0)]
+HOW_TO_UPDATE = "https://github.com/hmimthiaz/osx-matrix-saver#linux"
 WIDTH, HEIGHT = 440, 220   # of the preview
 
 CSS = """
 .swatch { min-width: 22px; min-height: 22px; padding: 0; border-radius: 99px; border: none; box-shadow: 0 0 0 1px alpha(currentColor, 0.2); }
 .swatch.chosen { box-shadow: 0 0 0 3px alpha(currentColor, 0.9); }
+.new { min-width: 7px; min-height: 7px; border-radius: 99px; background: #30d158; }
 .preview { border-radius: 8px; background: black; }
 """
 
@@ -73,6 +75,7 @@ class Options(Gtk.ApplicationWindow):
         self.known = known
         self.settings = dict(known["current"])
         self.is_filling = False
+        self.new_version = ""
         self.sliders = {}
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20, margin_bottom=6, margin_start=20, margin_end=20)
@@ -95,9 +98,12 @@ class Options(Gtk.ApplicationWindow):
         self.greets = Gtk.CheckButton(label="Greet me by name", tooltip_text="Some typed messages use your first name, which people nearby can see")
         self.greets.connect("toggled", lambda button: self.set_value("greetsByName", button.get_active()))
         box.append(self.row("", self.greets))
+        self.announces = Gtk.CheckButton(label="Tell me about new versions", tooltip_text="Checks GitHub at most once a day. Nothing is downloaded or installed")
+        self.announces.connect("toggled", lambda button: self.set_value("announcesUpdates", button.get_active()))
+        box.append(self.row("", self.announces))
         box.append(self.start())
         below = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=8, margin_bottom=20, margin_start=20, margin_end=20)
-        for part in (self.buttons(), Gtk.Separator(), self.credits()):
+        for part in (self.buttons(), Gtk.Separator(), self.update_note(), self.credits()):
             below.append(part)
         self.get_child().append(below)
 
@@ -106,6 +112,19 @@ class Options(Gtk.ApplicationWindow):
         self.add_controller(keys)
         self.connect("close-request", lambda _: self.preview.close())
         self.fill()
+        if self.settings["announcesUpdates"]:
+            threading.Thread(target=self.look_for_update, daemon=True).start()
+
+    def look_for_update(self):
+        try:
+            found = subprocess.run([PROGRAM, "--updates"], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return   # the options still work without it
+        GLib.idle_add(self.show_update, found)
+
+    def show_update(self, version):
+        self.new_version = version
+        self.show_state()
 
     @staticmethod
     def row(title, *parts):
@@ -191,6 +210,15 @@ class Options(Gtk.ApplicationWindow):
         row.append(ok)
         return row
 
+    def update_note(self):
+        dot = Gtk.Box(valign=Gtk.Align.CENTER)
+        dot.add_css_class("new")
+        self.update_text = Gtk.Label(xalign=0, hexpand=True)
+        self.update = Gtk.Box(spacing=6)
+        for part in (dot, self.update_text, Gtk.Label(label=f'<a href="{HOW_TO_UPDATE}">How to update</a>', use_markup=True)):
+            self.update.append(part)
+        return self.update
+
     def credits(self):
         row = Gtk.CenterBox()
         maker = Gtk.Label(label=f'CodeRain {self.known["version"]} by <a href="https://www.imthi.com/">Imthiaz Rafiq</a>', use_markup=True)
@@ -223,6 +251,7 @@ class Options(Gtk.ApplicationWindow):
             slider.set_value(self.settings[key])
         self.choices[self.settings["surprises"]].set_active(True)
         self.greets.set_active(self.settings["greetsByName"])
+        self.announces.set_active(self.settings["announcesUpdates"])
         self.wait.set_value(self.settings["wait"])
         self.is_filling = False
         self.preview.change(self.settings)
@@ -233,6 +262,8 @@ class Options(Gtk.ApplicationWindow):
             is_chosen = (self.settings["hue"], self.settings["saturation"]) == (hue, saturation)
             (swatch.add_css_class if is_chosen else swatch.remove_css_class)("chosen")
         self.greets.set_sensitive(self.settings["surprises"] != "off")
+        self.update_text.set_label(f"Version {self.new_version} is available")
+        self.update.set_visible(bool(self.new_version) and self.settings["announcesUpdates"])
         can_start = self.known["canStartByItself"]
         self.starts.set_sensitive(can_start)
         self.wait.set_sensitive(can_start and self.starts.get_active())

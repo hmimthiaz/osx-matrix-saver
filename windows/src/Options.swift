@@ -26,8 +26,9 @@ final class OptionsWindow {
     private static let choices = Settings.Surprises.allCases
 
     // The numbers of the controls. Windows itself uses 1 and 2 for Enter and Escape.
-    private enum ID { static let ok = 1, cancel = 2, slider = 100, colour = 120, surprise = 130, greets = 140, restore = 141, maker = 142, code = 143 }
-    private static let width = 480.0, height = 654.0
+    private enum ID { static let ok = 1, cancel = 2, slider = 100, colour = 120, surprise = 130, greets = 140, restore = 141, maker = 142, code = 143,
+        announces = 144, dot = 145, newVersion = 146, howTo = 147 }
+    private static let width = 480.0, height = 692.0, noteHeight = 28.0   // the note about a new version is not always there
     private static var current: OptionsWindow?   // Windows calls a plain function, which has to find its way back
 
     private let window: HWND
@@ -36,6 +37,10 @@ final class OptionsWindow {
     private var picture: SmallPicture?
     private var settings = Settings(Settings.saved)
     private var isDone = false
+    private var newVersion = Updates.available
+    private var isNoteShown = false
+    private var creditsTop = 0.0
+    private var outerSize = SIZE()
 
     static func show(make: () throws -> Renderer) throws {
         let options = try OptionsWindow(make: make)
@@ -46,6 +51,7 @@ final class OptionsWindow {
             DestroyWindow(options.window)
         }
         options.fill()
+        if options.settings.announcesUpdates { options.lookForUpdate() }
         ShowWindow(options.window, SW_SHOW)
         SetForegroundWindow(options.window)
         while !options.isDone {
@@ -86,11 +92,13 @@ final class OptionsWindow {
         SystemParametersInfoW(UINT(SPI_GETWORKAREA), 0, &work, 0)
         AdjustWindowRectExForDpi(&border, style, false, 0, dpi)
         let room = Double(work.bottom - work.top - (border.bottom - border.top))
-        scale = min(Double(dpi) / 96, room / Self.height)
+        scale = min(Double(dpi) / 96, room / (Self.height + Self.noteHeight))
         let outerWidth = Int32(Self.width * scale) + border.right - border.left
         let outerHeight = Int32(Self.height * scale) + border.bottom - border.top
+        let tallest = outerHeight + Int32(Self.noteHeight * scale)
+        outerSize = SIZE(cx: outerWidth, cy: outerHeight)
         guard let window = CreateWindowExW(0, name, wide("CodeRain Options"), style,
-                                           work.left + (work.right - work.left - outerWidth) / 2, work.top + (work.bottom - work.top - outerHeight) / 2,
+                                           work.left + (work.right - work.left - outerWidth) / 2, work.top + (work.bottom - work.top - tallest) / 2,
                                            outerWidth, outerHeight, nil, nil, instance, nil) else { throw Failure("Cannot open the options: \(GetLastError())") }
         self.window = window
         let screen = try addControls()
@@ -134,6 +142,9 @@ final class OptionsWindow {
         y += 38
         let greets = try add(button, "Greet me by name", tab | group | BS_AUTOCHECKBOX, id: ID.greets, x: 140, y: y, width: 200, height: 24, usual)
         addTip("Some typed messages use your first name, even while the screen is locked", to: greets)
+        y += 38
+        let announces = try add(button, "Tell me about new versions", tab | group | BS_AUTOCHECKBOX, id: ID.announces, x: 140, y: y, width: 240, height: 24, usual)
+        addTip("Checks GitHub at most once a day. Nothing is downloaded or installed", to: announces)
         y += 44
 
         try add(button, "Restore Defaults", tab | group, id: ID.restore, x: 20, y: y, width: 120, height: 28, usual)
@@ -142,6 +153,11 @@ final class OptionsWindow {
         y += 42
         try add(text, "", SS_ETCHEDHORZ, x: 20, y: y, width: 440, height: 2, usual)
         y += 14
+        try add(text, "\u{25CF}", 0, id: ID.dot, x: 20, y: y, width: 12, height: 20, small)
+        try add(text, "", 0, id: ID.newVersion, x: 34, y: y, width: 280, height: 20, usual)
+        try add("SysLink", "<a>How to update</a>", tab | group | 0x20, id: ID.howTo, x: 340, y: y, width: 120, height: 20, usual)
+        for id in [ID.dot, ID.newVersion, ID.howTo] { ShowWindow(controls[id], SW_HIDE) }
+        creditsTop = y
         try add("SysLink", "CodeRain \(version) by <a>Imthiaz Rafiq</a>", tab | group, id: ID.maker, x: 20, y: y, width: 260, height: 18, small)
         try add("SysLink", "<a>View on GitHub</a>", tab | group | 0x20, id: ID.code, x: 340, y: y, width: 120, height: 18, small)   // to the right
         return screen
@@ -150,8 +166,7 @@ final class OptionsWindow {
     @discardableResult
     private func add(_ kind: String, _ title: String, _ style: Int32, id: Int = 0, x: Double, y: Double, width: Double, height: Double,
                      _ font: HFONT?) throws -> HWND {
-        func size(_ value: Double) -> Int32 { Int32((value * scale).rounded()) }
-        guard let control = CreateWindowExW(0, wide(kind), wide(title), DWORD(WS_CHILD | WS_VISIBLE | style), size(x), size(y), size(width), size(height),
+        guard let control = CreateWindowExW(0, wide(kind), wide(title), DWORD(WS_CHILD | WS_VISIBLE | style), pixels(x), pixels(y), pixels(width), pixels(height),
                                             window, HMENU(bitPattern: id), GetModuleHandleW(nil), nil) else {
             throw Failure("Cannot add \(title.isEmpty ? kind : title) to the options: \(GetLastError())")
         }
@@ -159,6 +174,8 @@ final class OptionsWindow {
         if id != 0 { controls[id] = control }
         return control
     }
+
+    private func pixels(_ value: Double) -> Int32 { Int32((value * scale).rounded()) }
 
     private func font(_ size: Double) -> HFONT? {
         CreateFontW(-Int32((size * scale).rounded()), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))   // normal weight, smooth
@@ -194,6 +211,13 @@ final class OptionsWindow {
             guard let item = UnsafePointer<DRAWITEMSTRUCT>(bitPattern: Int(l))?.pointee else { break }
             options.drawSwatch(item)
             return 1
+        case WM_CTLCOLORSTATIC where HWND(bitPattern: Int(l)) == options.controls[ID.dot]:
+            SetTextColor(HDC(bitPattern: UInt(w)), 0x58D130)   // the same green as on the Mac, from blue to red
+            SetBkMode(HDC(bitPattern: UInt(w)), 1)   // see-through
+            return LRESULT(Int(bitPattern: GetSysColorBrush(Int32(COLOR_3DFACE))))
+        case WM_APP:   // from lookForUpdate
+            options.newVersion = Updates.available
+            options.showState()
         default: return DefWindowProcW(window, message, w, l)
         }
         return 0
@@ -209,6 +233,10 @@ final class OptionsWindow {
         case ID.greets:
             settings.greetsByName = SendMessageW(controls[id], UINT(BM_GETCHECK), 0, 0) == 1
             showState()
+        case ID.announces:
+            settings.announcesUpdates = SendMessageW(controls[id], UINT(BM_GETCHECK), 0, 0) == 1
+            showState()
+        case ID.howTo: open("https://github.com/hmimthiaz/osx-matrix-saver#windows")
         case ID.maker: open("https://www.imthi.com/")
         case ID.code: open("https://github.com/hmimthiaz/osx-matrix-saver")
         case ID.colour..<ID.colour + Self.colours.count:
@@ -239,6 +267,7 @@ final class OptionsWindow {
             SendMessageW(controls[ID.surprise + index], UINT(BM_SETCHECK), choice == settings.surprises ? 1 : 0, 0)
         }
         SendMessageW(controls[ID.greets], UINT(BM_SETCHECK), settings.greetsByName ? 1 : 0, 0)
+        SendMessageW(controls[ID.announces], UINT(BM_SETCHECK), settings.announcesUpdates ? 1 : 0, 0)
         showState()
     }
 
@@ -246,6 +275,30 @@ final class OptionsWindow {
         for index in Self.colours.indices { InvalidateRect(controls[ID.colour + index], nil, false) }
         EnableWindow(controls[ID.greets], settings.surprises != .off)
         picture?.change(to: settings)
+        showNote()
+    }
+
+    // Asks in the background, so that the window opens at once. Only the window's own thread may change it.
+    private func lookForUpdate() {
+        let target = Int(bitPattern: window)
+        Thread.detachNewThread {
+            Updates.check()
+            PostMessageW(HWND(bitPattern: target), UINT(WM_APP), 0, 0)
+        }
+    }
+
+    // The window grows to make room for the note.
+    private func showNote() {
+        let isShown = settings.announcesUpdates && newVersion != nil
+        guard isShown != isNoteShown else { return }
+        isNoteShown = isShown
+        SetWindowTextW(controls[ID.newVersion], wide("Version \(newVersion ?? "") is available"))
+        for id in [ID.dot, ID.newVersion, ID.howTo] { ShowWindow(controls[id], isShown ? SW_SHOW : SW_HIDE) }
+        let extra = isShown ? Self.noteHeight : 0
+        for (id, x) in [(ID.maker, 20.0), (ID.code, 340.0)] {
+            SetWindowPos(controls[id], nil, pixels(x), pixels(creditsTop + extra), 0, 0, UINT(SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+        }
+        SetWindowPos(window, nil, 0, 0, outerSize.cx, outerSize.cy + pixels(extra), UINT(SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
     }
 
     private func open(_ address: String) { ShellExecuteW(window, wide("open"), wide(address), nil, nil, SW_SHOWNORMAL) }

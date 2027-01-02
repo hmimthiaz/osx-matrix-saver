@@ -91,7 +91,7 @@ jobs:
           if (-not $core) { throw "Cannot find Swift's own files" }
           # Only what the program loads. The checks below would fail if one was missing.
           "swiftCore", "swiftCRT", "swiftDispatch", "swiftObservation", "swiftSynchronization", "swiftWinSDK", "swift_Concurrency",
-            "swift_RegexParser", "swift_StringProcessing", "Foundation", "FoundationEssentials", "FoundationInternationalization",
+            "swift_RegexParser", "swift_StringProcessing", "Foundation", "FoundationNetworking", "FoundationEssentials", "FoundationInternationalization",
             "_FoundationICU", "dispatch", "BlocksRuntime" | ForEach-Object { Copy-Item "$core\$_.dll" $pack }
           $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" | Select-Object -Last 1
           "msvcp140", "vcruntime140", "vcruntime140_1" | ForEach-Object { Copy-Item "$crt\$_.dll" $pack }

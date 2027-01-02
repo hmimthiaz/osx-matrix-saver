@@ -55,21 +55,29 @@ Wait-WithWindows 3
 if (-not $saver.HasExited) { $saver.Kill(); throw "The screensaver stayed after a key was pressed" }
 "The screensaver starts, and stops with a key"
 
+$updates = "$folder\coderain\updates.json"
+if (-not (Test-Path $updates)) { throw "The screensaver did not check for a newer version" }
+$newest = (Get-Content $updates -Raw | ConvertFrom-Json).newest
+if ($newest -notmatch "^\d+\.\d+\.\d+$") { throw "The check for a newer version got no answer" }
+"The newest version online is $newest"
+# Pretends there is a newer one, so that the options show their note.
+@{ newest = "99.0.0"; checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json | Set-Content -Encoding ascii $updates
+
 $options = Start-Saver "/c"
 Wait-WithWindows 8
 Save-Screen "options"
 if ($options.HasExited) { throw "The options stopped by themselves with $($options.ExitCode)" }
 $options.Refresh()
-foreach ($id in 125, 132, 1) {   # Red, Often and OK, as numbered in Options.swift
+foreach ($id in 125, 132, 144, 1) {   # Red, Often, Tell me about new versions and OK, as numbered in Options.swift
     $button = [Check.Native]::GetDlgItem($options.MainWindowHandle, $id)
     if ($button -eq [IntPtr]::Zero) { throw "The options have no control $id" }
     [Check.Native]::SendMessageW($button, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # a click
     Wait-WithWindows 1
-    if ($id -eq 132) { Save-Screen "options-changed" }
+    if ($id -eq 144) { Save-Screen "options-changed" }
 }
 Wait-WithWindows 2
 if (-not $options.HasExited) { $options.Kill(); throw "The options stayed after OK" }
 $saved = Get-Content "$folder\coderain\settings.json" -Raw | ConvertFrom-Json
-if ($saved.surprises -ne "often" -or $saved.hue -ne 0) { throw "The options were not saved: $saved" }
+if ($saved.surprises -ne "often" -or $saved.hue -ne 0 -or $saved.announcesUpdates) { throw "The options were not saved: $saved" }
 "The options open, and save what was chosen"
 Remove-Item -Recurse $folder

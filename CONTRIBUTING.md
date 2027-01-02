@@ -86,11 +86,11 @@ See [Build from source](README.md#build-from-source).
 | `src/Shows.swift` | The typed messages and the clock |
 | `src/SettingsPanel.swift` | The Options panel |
 | `src/Updates.swift` | The check for a newer version |
-| `versions.json` | The newest version for each system, which the Mac version checks |
+| `versions.json` | The newest version for each system, which every version checks |
 | `src/Info.plist` | Bundle details |
 | `src/thumbnail.png`, `src/thumbnail@2x.png` | The picture shown in System Settings |
 | `linux/` | CodeRain, the Linux version. It shares `Flight.swift`, `Shot.swift`, `Shows.swift`, `Settings.swift`, `Structures.swift` and `Glyph.swift` with the Mac version |
-| `linux/src/` | The Linux program: windows, drawing, settings and starting by itself |
+| `linux/src/` | The Linux program: windows, drawing, settings, starting by itself and the check for a newer version |
 | `linux/options.py` | The CodeRain Options window |
 | `linux/make-glyphs.py` | Draws the characters from the free Noto fonts |
 | `linux/build.sh`, `linux/package.sh` | Compile CodeRain, and make the `.deb` |
@@ -122,10 +122,10 @@ On the Mac:
 On Linux, OpenGL ES does the drawing instead of Metal. The characters come from the free Noto fonts, so
 they look slightly different. Windows uses the same drawing code, and ANGLE translates it to Direct3D.
 
-## Mac releases
+## Releases
 
-To make a zip for a release, run `./build.sh package`. After publishing that zip, copy the version and checksum it prints into `install.sh`, or the one-line install stays on the old version.
+For the Mac, to make a zip for a release, run `./build.sh package`. After publishing that zip, copy the version and checksum it prints into `install.sh`, or the one-line install stays on the old version.
 
-Last, change `mac` in `versions.json`, which tells people about the release. Write all three numbers, as in `2.2.0`, or the
-check ignores it. Released copies read that file on `main` and link to the **Mac** heading in the README, so don't
-move or rename either.
+Last, for every system, change its number in `versions.json`, which tells people about the release. Write all three
+numbers, as in `2.2.0`, or the check ignores it. Released copies read that file on `main` and link to the **Mac**,
+**Linux** and **Windows** headings in the README, so don't move or rename any of them.

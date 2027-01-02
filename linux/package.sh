@@ -34,7 +34,7 @@ Architecture: $ARCH
 Maintainer: Imthiaz Rafiq <hmimthiaz@users.noreply.github.com>
 Installed-Size: $(du -k -s "$ROOT/usr" | cut -f1)
 Depends: libc6 (>= 2.35), libstdc++6 (>= 12), libgcc-s1, libdbus-1-3, libegl1, libgles2, libgl1-mesa-dri, python3, python3-gi, gir1.2-gtk-4.0
-Recommends: libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libdecor-0-0, libx11-6, libx11-xcb1, libxcursor1, libxext6, libxfixes3, libxi6, libxrandr2, libxss1
+Recommends: ca-certificates, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libdecor-0-0, libx11-6, libx11-xcb1, libxcursor1, libxext6, libxfixes3, libxi6, libxrandr2, libxss1
 Section: x11
 Priority: optional
 Homepage: https://github.com/hmimthiaz/osx-matrix-saver

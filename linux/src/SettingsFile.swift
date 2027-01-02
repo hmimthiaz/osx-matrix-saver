@@ -33,7 +33,8 @@ extension Settings {
             hue: value("hue", Self.unitRange, standard.hue),
             saturation: value("saturation", Self.unitRange, standard.saturation),
             surprises: (saved["surprises"] as? String).flatMap(Surprises.init) ?? standard.surprises,
-            greetsByName: saved["greetsByName"] as? Bool ?? standard.greetsByName)
+            greetsByName: saved["greetsByName"] as? Bool ?? standard.greetsByName,
+            announcesUpdates: saved["announcesUpdates"] as? Bool ?? standard.announcesUpdates)
     }
 
     // How many minutes the computer has to be left alone.
@@ -46,7 +47,7 @@ extension Settings {
 
     var values: [String: Any] {
         ["cellWidth": cellWidth, "flySpeed": flySpeed, "rainSpeed": rainSpeed, "hue": hue, "saturation": saturation,
-         "surprises": surprises.rawValue, "greetsByName": greetsByName]
+         "surprises": surprises.rawValue, "greetsByName": greetsByName, "announcesUpdates": announcesUpdates]
     }
 
     // Everything the options window needs to know.

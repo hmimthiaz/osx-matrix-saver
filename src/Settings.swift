@@ -56,7 +56,7 @@ struct Settings: Equatable {
     var saturation = 0.9
     var surprises = Surprises.sometimes
     var greetsByName = false   // the message can appear on a locked screen, so people opt in
-    var announcesUpdates = true   // only the Mac version checks for updates so far
+    var announcesUpdates = true
 }
 
 #if canImport(AppKit)
